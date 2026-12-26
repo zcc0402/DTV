@@ -1,0 +1,85 @@
+name: Build & Verify DTV Android TV APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack uploaded source zip if present
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(ls -1 DTV-v*-source.zip 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$ZIP_FILE" ]; then
+            TAG="$(basename "$ZIP_FILE" .zip | sed 's/^DTV-//; s/-.*$//')"
+            echo "UNPACK_TAG=$TAG" >> "$GITHUB_ENV"
+            mkdir -p /tmp/dtv_unpack
+            unzip -qo "$ZIP_FILE" -d /tmp/dtv_unpack
+            rsync -a --exclude='.git/' --exclude='.github/' /tmp/dtv_unpack/DTV/ ./
+            rm -f "$ZIP_FILE"
+            chmod +x gradlew precheck.py sync_dtv.sh
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: unpack DTV $TAG"
+              git push origin HEAD:main
+            fi
+            git tag -f "$TAG"
+            git push -f origin "refs/tags/$TAG"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew precheck.py
+
+      - name: Static precheck (XML, Manifest, PNG, R8, Zero Emoji)
+        run: python3 precheck.py
+
+      - name: Run Unit Tests, Android Lint & Build Debug/Release APKs
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --warning-mode=summary
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DTV-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DTV-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || env.UNPACK_TAG != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.UNPACK_TAG || github.ref_name }}
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
+          generate_release_notes: true
