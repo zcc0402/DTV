@@ -3,7 +3,8 @@ package com.douyintv.api
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
-import android.view.KeyEvent
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -19,12 +20,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Dual-Layer Hybrid Engine:
- * Runs a real-viewport WebView on https://www.douyin.com underneath the native UI.
- * 1. Passively intercepts Douyin's own fetch/XHR feed payloads (zero extra anti-bot risk).
- * 2. Executes same-origin fetch() through Douyin's bdms.js-hooked window.fetch so a_bogus/msToken
- *    signatures are attached automatically.
- * 3. Supports bringing the WebView to foreground for QR Login, Captcha verification, or 1-click
- *    Web Remote Control Mode fallback.
+ * Runs a WebView on https://www.douyin.com underneath the native UI.
+ * - Freezes background HTML5 video/animations during native playback so ExoPlayer gets full
+ *   MT9653 GPU & hardware decoder bandwidth.
+ * - Dispatches genuine MotionEvent clicks for the TV Virtual Mouse Cursor in Web Fallback Mode.
  */
 class DouyinWebEngine(
     private val webView: WebView,
@@ -95,49 +94,51 @@ class DouyinWebEngine(
         mainHandler.post {
             webView.settings.mediaPlaybackRequiresUserGesture = !enabled
             if (enabled) {
+                webView.onResume()
                 if (!targetUrl.isNullOrBlank() && webView.url != targetUrl) {
                     webView.loadUrl(targetUrl)
                 }
-                injectWebRemoteStyle(true)
                 webView.requestFocus()
             } else {
-                // Mute any background HTML5 video when returning to native ExoPlayer
-                webView.evaluateJavascript(MUTE_ALL_MEDIA_JS, null)
-                injectWebRemoteStyle(false)
+                freezeBackgroundMedia()
             }
         }
     }
 
-    fun openLoginPage() {
+    fun reloadForSession() {
         mainHandler.post {
-            webView.settings.mediaPlaybackRequiresUserGesture = true
-            webView.evaluateJavascript(OPEN_LOGIN_MODAL_JS, null)
-            webView.requestFocus()
+            webView.loadUrl("https://www.douyin.com/")
         }
     }
 
-    fun muteWebMedia() {
+    /**
+     * Strips and pauses all background HTML5 <video>/<audio> decoders so WebView never competes
+     * with native Media3 ExoPlayer on Xiaomi TV's hardware decoder pipeline.
+     */
+    fun freezeBackgroundMedia() {
         mainHandler.post {
-            webView.evaluateJavascript(MUTE_ALL_MEDIA_JS, null)
+            if (!isWebFallbackMode) {
+                webView.evaluateJavascript(FREEZE_BACKGROUND_MEDIA_JS, null)
+            }
         }
     }
 
-    fun dispatchRemoteKeyToWeb(keyCode: Int): Boolean {
-        val jsKey = when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-            KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-            KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-            KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> "Space"
-            else -> return false
-        }
+    fun dispatchVirtualClick(x: Float, y: Float) {
         mainHandler.post {
-            webView.evaluateJavascript(
-                "window.__dtvHandleRemoteKey && window.__dtvHandleRemoteKey('$jsKey');",
-                null
-            )
+            val downTime = SystemClock.uptimeMillis()
+            val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+            val upEvent = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, x, y, 0)
+            webView.dispatchTouchEvent(downEvent)
+            webView.dispatchTouchEvent(upEvent)
+            downEvent.recycle()
+            upEvent.recycle()
         }
-        return true
+    }
+
+    fun scrollWebBy(dx: Int, dy: Int) {
+        mainHandler.post {
+            webView.evaluateJavascript("window.scrollBy($dx, $dy);", null)
+        }
     }
 
     suspend fun executeFetch(
@@ -190,14 +191,9 @@ class DouyinWebEngine(
         mainHandler.post {
             webView.evaluateJavascript(BRIDGE_BOOTSTRAP_JS, null)
             if (!isWebFallbackMode) {
-                webView.evaluateJavascript(MUTE_ALL_MEDIA_JS, null)
+                webView.evaluateJavascript(FREEZE_BACKGROUND_MEDIA_JS, null)
             }
         }
-    }
-
-    private fun injectWebRemoteStyle(enabled: Boolean) {
-        val js = if (enabled) ENABLE_WEB_REMOTE_CSS_JS else DISABLE_WEB_REMOTE_CSS_JS
-        webView.evaluateJavascript(js, null)
     }
 
     inner class JsBridge {
@@ -225,35 +221,16 @@ class DouyinWebEngine(
     }
 
     companion object {
-        private val MUTE_ALL_MEDIA_JS = """
+        private val FREEZE_BACKGROUND_MEDIA_JS = """
             (function() {
                 document.querySelectorAll('video, audio').forEach(function(m) {
-                    try { m.muted = true; m.pause(); } catch(e) {}
+                    try {
+                        m.muted = true;
+                        m.pause();
+                        m.removeAttribute('src');
+                        m.load();
+                    } catch(e) {}
                 });
-            })();
-        """.trimIndent()
-
-        private val OPEN_LOGIN_MODAL_JS = """
-            (function() {
-                var btn = document.querySelector('[data-e2e="login-button"], button[class*="login"], .login-button');
-                if (btn) { btn.click(); }
-            })();
-        """.trimIndent()
-
-        private val ENABLE_WEB_REMOTE_CSS_JS = """
-            (function() {
-                if (document.getElementById('dtv-remote-style')) return;
-                var style = document.createElement('style');
-                style.id = 'dtv-remote-style';
-                style.textContent = '*:focus { outline: 3px solid #FFFFFF !important; outline-offset: 2px !important; }';
-                document.head.appendChild(style);
-            })();
-        """.trimIndent()
-
-        private val DISABLE_WEB_REMOTE_CSS_JS = """
-            (function() {
-                var el = document.getElementById('dtv-remote-style');
-                if (el) el.remove();
             })();
         """.trimIndent()
 
@@ -262,7 +239,6 @@ class DouyinWebEngine(
                 if (window.__dtvInstalled) return;
                 window.__dtvInstalled = true;
 
-                // Passive XHR interceptor to capture Douyin's own feed/live payloads
                 var origOpen = XMLHttpRequest.prototype.open;
                 var origSend = XMLHttpRequest.prototype.send;
                 XMLHttpRequest.prototype.open = function(method, url) {
@@ -285,7 +261,6 @@ class DouyinWebEngine(
                     return origSend.apply(this, arguments);
                 };
 
-                // Active same-origin fetch using Douyin's already-hooked window.fetch (auto-attaches a_bogus)
                 window.__dtvFetch = function(payloadStr) {
                     try {
                         var cfg = JSON.parse(payloadStr);
@@ -314,25 +289,12 @@ class DouyinWebEngine(
                     }
                 };
 
-                // Remote control key helper for Web Fallback Mode
-                window.__dtvHandleRemoteKey = function(key) {
-                    var target = document.activeElement || document.body;
-                    var ev = new KeyboardEvent('keydown', { key: key, code: key, bubbles: true, cancelable: true });
-                    target.dispatchEvent(ev);
-                    document.dispatchEvent(ev);
-                    if (key === 'Space') {
-                        var v = document.querySelector('video');
-                        if (v) { if (v.paused) v.play(); else v.pause(); }
-                    }
-                };
-
-                // Periodic lightweight captcha detector
                 setInterval(function() {
                     var captcha = document.querySelector('#captcha_container, .captcha_verify_container, [id*="verify-bar"]');
                     if (captcha && captcha.offsetParent !== null && window.DtvBridge) {
                         window.DtvBridge.onCaptcha();
                     }
-                }, 2500);
+                }, 3000);
             })();
         """.trimIndent()
     }

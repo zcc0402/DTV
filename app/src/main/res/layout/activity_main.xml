@@ -599,13 +599,14 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Left Navigation Drawer -->
+        <!-- Left Navigation Drawer (Floating tvOS Glass Sheet) -->
         <LinearLayout
             android:id="@+id/navDrawer"
-            android:layout_width="260dp"
+            android:layout_width="270dp"
             android:layout_height="match_parent"
             android:layout_gravity="start"
-            android:background="@color/surface_overlay"
+            android:layout_margin="18dp"
+            android:background="@drawable/bg_sheet_glass"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
@@ -629,13 +630,14 @@
                 android:clipToPadding="false" />
         </LinearLayout>
 
-        <!-- Right Slide-out Comment Drawer -->
+        <!-- Right Slide-out Comment Drawer (Floating tvOS Glass Sheet) -->
         <LinearLayout
             android:id="@+id/commentDrawer"
-            android:layout_width="420dp"
+            android:layout_width="440dp"
             android:layout_height="match_parent"
             android:layout_gravity="end"
-            android:background="@color/surface_overlay"
+            android:layout_margin="18dp"
+            android:background="@drawable/bg_sheet_glass"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
@@ -670,15 +672,18 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Quick Settings Menu Overlay -->
+        <!-- Right-Edge tvOS Frosted Glass Settings Drawer -->
         <ScrollView
             android:id="@+id/quickMenuOverlay"
-            android:layout_width="380dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:background="@color/surface_elevated"
+            android:layout_width="410dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:layout_margin="18dp"
+            android:background="@drawable/bg_sheet_glass"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:descendantFocusability="blocksDescendants"
+            android:scrollbars="none"
             android:visibility="gone">
 
             <LinearLayout
@@ -687,238 +692,647 @@
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:orientation="vertical"
-                android:padding="20dp">
+                android:padding="22dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="14dp"
-                    android:text="播放与显示设置"
+                    android:text="更多设置"
                     android:textColor="@color/text_primary"
-                    android:textSize="18sp"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="16dp"
+                    android:text="按确认键切换状态 · 返回键关闭"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="播放控制"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
                     android:id="@+id/menuMixSeries"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuMixSeries"
                     android:nextFocusRight="@+id/menuMixSeries"
+                    android:orientation="horizontal"
                     android:paddingHorizontal="16dp"
-                    android:text="进入合集连播"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp"
-                    android:visibility="gone" />
+                    android:visibility="gone">
 
-                <TextView
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="合集连播"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValMixSeries"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="进入"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/menuLiveQuality"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuLiveQuality"
                     android:nextFocusRight="@+id/menuLiveQuality"
+                    android:orientation="horizontal"
                     android:paddingHorizontal="16dp"
-                    android:text="直播清晰度：原画"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp"
-                    android:visibility="gone" />
+                    android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/menuCompanionMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuCompanionMode"
-                    android:nextFocusRight="@+id/menuCompanionMode"
-                    android:paddingHorizontal="16dp"
-                    android:text="竖屏排版：大屏伴看（鲜时光风）"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="直播清晰度"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValLiveQuality"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="原画"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
 
-                <TextView
-                    android:id="@+id/menuCompanionFont"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuCompanionFont"
-                    android:nextFocusRight="@+id/menuCompanionFont"
-                    android:paddingHorizontal="16dp"
-                    android:text="伴看区字号：标准"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
-
-                <TextView
-                    android:id="@+id/menuAudioFade"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuAudioFade"
-                    android:nextFocusRight="@+id/menuAudioFade"
-                    android:paddingHorizontal="16dp"
-                    android:text="音频防炸耳淡入：开"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
-
-                <TextView
-                    android:id="@+id/menuAspectMode"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuAspectMode"
-                    android:nextFocusRight="@+id/menuAspectMode"
-                    android:paddingHorizontal="16dp"
-                    android:text="画面比例：智能自适应"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
-
-                <TextView
+                <LinearLayout
                     android:id="@+id/menuSpeed"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuSpeed"
                     android:nextFocusRight="@+id/menuSpeed"
-                    android:paddingHorizontal="16dp"
-                    android:text="倍速：1.0x"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
 
-                <TextView
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="播放倍速"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValSpeed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="1.0x"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/menuAutoPlay"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuAutoPlay"
                     android:nextFocusRight="@+id/menuAutoPlay"
-                    android:paddingHorizontal="16dp"
-                    android:text="播完自动切下一条：开"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
 
-                <TextView
-                    android:id="@+id/menuSleepTimer"
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="播完自动切下一条"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValAutoPlay"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="已开启"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuAudioFade"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuSleepTimer"
-                    android:nextFocusRight="@+id/menuSleepTimer"
-                    android:paddingHorizontal="16dp"
-                    android:text="定时关闭：关"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    android:nextFocusLeft="@+id/menuAudioFade"
+                    android:nextFocusRight="@+id/menuAudioFade"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
 
-                <TextView
-                    android:id="@+id/menuAutoHideHud"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuAutoHideHud"
-                    android:nextFocusRight="@+id/menuAutoHideHud"
-                    android:paddingHorizontal="16dp"
-                    android:text="HUD 自动隐藏（防挡字幕）：开"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="切条音频防炸耳"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValAudioFade"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="已开启"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
 
-                <TextView
-                    android:id="@+id/menuAmbient"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuAmbient"
-                    android:nextFocusRight="@+id/menuAmbient"
-                    android:paddingHorizontal="16dp"
-                    android:text="竖屏背景：环境光模糊"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
-
-                <TextView
-                    android:id="@+id/menuClearScreen"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:nextFocusLeft="@+id/menuClearScreen"
-                    android:nextFocusRight="@+id/menuClearScreen"
-                    android:paddingHorizontal="16dp"
-                    android:text="清屏模式：关"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
-
-                <TextView
+                <LinearLayout
                     android:id="@+id/menuScrub"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginBottom="8dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuScrub"
                     android:nextFocusRight="@+id/menuScrub"
-                    android:paddingHorizontal="16dp"
-                    android:text="进度条快进 / 快退"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="进度条快进 / 快退"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValScrub"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="进入"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
 
                 <TextView
-                    android:id="@+id/menuWebFallback"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_focus_pill"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="画面与伴看"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/menuCompanionMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
-                    android:nextFocusDown="@+id/menuWebFallback"
+                    android:nextFocusLeft="@+id/menuCompanionMode"
+                    android:nextFocusRight="@+id/menuCompanionMode"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="竖屏大屏伴看"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValCompanionMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="鲜时光风"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuCompanionFont"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuCompanionFont"
+                    android:nextFocusRight="@+id/menuCompanionFont"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="伴看区字号"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValCompanionFont"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="标准"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuAspectMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuAspectMode"
+                    android:nextFocusRight="@+id/menuAspectMode"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="画面比例"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValAspectMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="智能自适应"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuAmbient"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuAmbient"
+                    android:nextFocusRight="@+id/menuAmbient"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="竖屏背景氛围"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValAmbient"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="环境光"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuAutoHideHud"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuAutoHideHud"
+                    android:nextFocusRight="@+id/menuAutoHideHud"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="HUD 自动隐藏"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValAutoHideHud"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="已开启"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuClearScreen"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuClearScreen"
+                    android:nextFocusRight="@+id/menuClearScreen"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="清屏纯净模式"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValClearScreen"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="已关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="系统与更新"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/menuSleepTimer"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuSleepTimer"
+                    android:nextFocusRight="@+id/menuSleepTimer"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="定时休眠关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValSleepTimer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuCheckUpdate"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuCheckUpdate"
+                    android:nextFocusRight="@+id/menuCheckUpdate"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="检查应用更新"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValCheckUpdate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="v2.0.0"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuWebFallback"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
                     android:nextFocusLeft="@+id/menuWebFallback"
                     android:nextFocusRight="@+id/menuWebFallback"
-                    android:paddingHorizontal="16dp"
-                    android:text="切换网页遥控模式（兜底）"
-                    android:textColor="@color/color_pill_text"
-                    android:textSize="15sp" />
+                    android:nextFocusDown="@+id/menuWebFallback"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="网页遥控模式（虚拟光标）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+                    <TextView
+                        android:id="@+id/tvValWebFallback"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="进入"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
             </LinearLayout>
         </ScrollView>
+
+        <!-- Native QR Code Login Modal (No PC Web Navigation Needed) -->
+        <LinearLayout
+            android:id="@+id/qrLoginOverlay"
+            android:layout_width="420dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_sheet_glass"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="blocksDescendants"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="28dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="手机抖音扫码登录"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvQrLoginStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="正在获取登录二维码..."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <ImageView
+                android:id="@+id/ivQrLoginCode"
+                android:layout_width="220dp"
+                android:layout_height="220dp"
+                android:layout_marginTop="18dp"
+                android:background="#FFFFFF"
+                android:contentDescription="@null"
+                android:padding="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnQrRefresh"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:nextFocusDown="@+id/btnQrRefresh"
+                    android:nextFocusLeft="@+id/btnQrRefresh"
+                    android:nextFocusRight="@+id/btnQrWebFallback"
+                    android:nextFocusUp="@+id/btnQrRefresh"
+                    android:text="刷新二维码"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/btnQrWebFallback"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:nextFocusDown="@+id/btnQrWebFallback"
+                    android:nextFocusLeft="@+id/btnQrRefresh"
+                    android:nextFocusRight="@+id/btnQrWebFallback"
+                    android:nextFocusUp="@+id/btnQrWebFallback"
+                    android:text="网页光标兜底"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- First-Launch Minimalist Remote Guide Overlay (dismisses on any key) -->
         <LinearLayout
             android:id="@+id/onboardingOverlay"
-            android:layout_width="520dp"
+            android:layout_width="540dp"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:background="@color/surface_overlay"
+            android:background="@drawable/bg_sheet_glass"
             android:orientation="vertical"
             android:padding="28dp"
             android:visibility="gone">
@@ -949,6 +1363,15 @@
                 android:textSize="13sp" />
         </LinearLayout>
     </FrameLayout>
+
+    <!-- Virtual Mouse Cursor for Web Fallback Mode (D-pad moves, OK clicks) -->
+    <View
+        android:id="@+id/ivWebCursor"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:background="@drawable/bg_web_cursor"
+        android:elevation="12dp"
+        android:visibility="gone" />
 
     <!-- Floating Web Fallback Mode Banner -->
     <TextView

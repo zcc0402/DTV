@@ -159,7 +159,7 @@ object DouyinJsonParser {
     fun parseCommentsResponse(json: String): CommentResponse {
         val root = runCatching { JSONObject(json) }.getOrNull()
             ?: return CommentResponse(emptyList(), false, 0L, 0L)
-        val arr = root.optJSONArray("comments") ?: JSONArray()
+        val arr = root.optJSONArray("comments") ?: root.optJSONArray("reply_comments") ?: root.optJSONObject("data")?.optJSONArray("comments") ?: JSONArray()
         val list = mutableListOf<CommentItem>()
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue

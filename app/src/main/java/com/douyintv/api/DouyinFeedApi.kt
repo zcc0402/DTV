@@ -1,21 +1,45 @@
 package com.douyintv.api
 
+import com.douyintv.model.AwemeItem
+import com.douyintv.model.AwemeType
 import com.douyintv.model.ChannelTab
 import com.douyintv.model.DouyinJsonParser
 import com.douyintv.model.FeedResponse
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Domain API for short-video, collection (mix), image-text post, and live feeds.
+ * Aggregates live rooms from direct live.douyin.com endpoints AND naturally discovered
+ * cell_room live cards from the main feed.
  */
 object DouyinFeedApi {
 
+    private val discoveredLivePool = CopyOnWriteArrayList<AwemeItem>()
+
+    fun recordDiscoveredLiveRooms(items: List<AwemeItem>) {
+        val existingIds = discoveredLivePool.map { it.awemeId }.toHashSet()
+        for (item in items) {
+            if (item.type == AwemeType.LIVE && item.awemeId !in existingIds) {
+                discoveredLivePool.add(item)
+                existingIds.add(item.awemeId)
+            }
+        }
+        while (discoveredLivePool.size > 40) {
+            discoveredLivePool.removeAt(0)
+        }
+    }
+
     suspend fun fetchFeed(tab: ChannelTab, cursor: Long = 0L, count: Int = 12): FeedResponse {
-        return when (tab) {
+        val resp = when (tab) {
             ChannelTab.RECOMMEND -> fetchRecommend(count)
             ChannelTab.FOLLOWING -> fetchFollowing(cursor, count)
             ChannelTab.LIVE -> fetchLiveFeed(count)
             else -> fetchChannel(tab.tagId, count)
         }
+        if (tab != ChannelTab.LIVE) {
+            recordDiscoveredLiveRooms(resp.items)
+        }
+        return resp
     }
 
     suspend fun fetchRecommend(count: Int = 12): FeedResponse {
@@ -67,24 +91,51 @@ object DouyinFeedApi {
         return DouyinJsonParser.parseFeedResponse(json)
     }
 
-    suspend fun fetchLiveFeed(count: Int = 12): FeedResponse {
-        val json = DouyinApiCore.get(
+    suspend fun fetchLiveFeed(count: Int = 15): FeedResponse {
+        // 1. Primary: Direct OkHttp to live.douyin.com partition detail room API (bypasses CORS)
+        val partitionJson = DouyinApiCore.directGetLive(
+            "/webcast/web/partition/detail/room/",
+            mapOf(
+                "app_name" to "douyin_web",
+                "live_id" to "1",
+                "count" to count.toString(),
+                "offset" to "0",
+                "partition" to "720",
+                "partition_type" to "2"
+            )
+        )
+        if (!partitionJson.isNullOrBlank()) {
+            val parsed = DouyinJsonParser.parseLiveFeedResponse(partitionJson)
+            if (parsed.items.isNotEmpty()) {
+                recordDiscoveredLiveRooms(parsed.items)
+                return parsed
+            }
+        }
+
+        // 2. Secondary: Direct OkHttp to live.douyin.com webcast feed
+        val feedJson = DouyinApiCore.directGetLive(
             "/webcast/web/feed/",
             mapOf(
+                "app_name" to "douyin_web",
+                "live_id" to "1",
                 "count" to count.toString(),
                 "channel_id" to "94",
                 "max_time" to "0",
                 "req_from" to "pc_web_tab"
             )
         )
-        if (!json.isNullOrBlank()) {
-            val parsed = DouyinJsonParser.parseLiveFeedResponse(json)
-            if (parsed.items.isNotEmpty()) return parsed
+        if (!feedJson.isNullOrBlank()) {
+            val parsed = DouyinJsonParser.parseLiveFeedResponse(feedJson)
+            if (parsed.items.isNotEmpty()) {
+                recordDiscoveredLiveRooms(parsed.items)
+                return parsed
+            }
         }
-        val fallback = DouyinApiCore.getLive(
-            "/webcast/web/feed/",
-            mapOf("count" to count.toString(), "channel_id" to "94")
-        ) ?: return FeedResponse(emptyList(), false)
-        return DouyinJsonParser.parseLiveFeedResponse(fallback)
+
+        // 3. Fallback: Live rooms discovered passively from recommend/hot feed cell_room cards
+        if (discoveredLivePool.isNotEmpty()) {
+            return FeedResponse(items = discoveredLivePool.toList(), hasMore = false)
+        }
+        return FeedResponse(emptyList(), false)
     }
 }

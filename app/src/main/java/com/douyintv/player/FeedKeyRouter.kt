@@ -10,6 +10,7 @@ enum class UiLayer {
     ACTION_RAIL,
     COMMENT_DRAWER,
     QUICK_MENU,
+    QR_LOGIN,
     SCRUB_BAR,
     WEB_FALLBACK
 }
@@ -93,6 +94,7 @@ object FeedKeyRouter {
                 else -> KeyAction.DelegateToSystem
             }
             UiLayer.QUICK_MENU -> KeyAction.DelegateToSystem
+            UiLayer.QR_LOGIN -> KeyAction.DelegateToSystem
             UiLayer.SCRUB_BAR -> when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> KeyAction.SeekBackward
                 KeyEvent.KEYCODE_DPAD_RIGHT -> KeyAction.SeekForward
