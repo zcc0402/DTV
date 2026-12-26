@@ -70,12 +70,19 @@ class SearchActivity : AppCompatActivity() {
         binding.rvSearchResults.itemAnimator = null
         binding.rvSearchResults.adapter = videoAdapter
 
-        listOf(binding.btnDoSearch, binding.tabVideos, binding.tabUsers).forEach {
+        listOf(binding.btnDoSearch, binding.btnClearSearch, binding.tabVideos, binding.tabUsers).forEach {
             TvFocusEffects.attachButtonFocus(it)
         }
         updateTabSelection()
 
         binding.btnDoSearch.setOnClickListener { runSearch() }
+        binding.btnClearSearch.setOnClickListener {
+            binding.etSearchQuery.setText("")
+            videoAdapter.submitList(emptyList())
+            userAdapter.submitList(emptyList())
+            binding.tvSearchStatus.text = "已清空搜索词，可输入关键词或点选热搜"
+            binding.etSearchQuery.requestFocus()
+        }
         binding.etSearchQuery.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 runSearch()
@@ -110,6 +117,12 @@ class SearchActivity : AppCompatActivity() {
             if (words.isNotEmpty()) {
                 hotWordAdapter.submit(words)
                 binding.hotSearchContainer.visibility = View.VISIBLE
+                binding.etSearchQuery.nextFocusDownId = R.id.rvHotSearch
+                binding.btnDoSearch.nextFocusDownId = R.id.rvHotSearch
+                binding.btnClearSearch.nextFocusDownId = R.id.rvHotSearch
+                binding.tabVideos.nextFocusDownId = R.id.rvHotSearch
+                binding.tabUsers.nextFocusDownId = R.id.rvHotSearch
+                binding.rvSearchResults.nextFocusUpId = R.id.rvHotSearch
             }
         }
     }

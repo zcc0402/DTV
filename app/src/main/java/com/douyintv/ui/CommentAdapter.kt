@@ -9,7 +9,8 @@ import com.douyintv.model.CommentItem
 import com.douyintv.model.FormatUtils
 
 class CommentAdapter(
-    private val onExpandReplies: (Int, CommentItem) -> Unit
+    private val onExpandReplies: (Int, CommentItem) -> Unit,
+    private val onNearBottom: () -> Unit = {}
 ) : RecyclerView.Adapter<CommentAdapter.Holder>() {
 
     private val items = mutableListOf<CommentItem>()
@@ -69,6 +70,9 @@ class CommentAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        if (items.size >= 5 && position >= items.size - 3) {
+            onNearBottom()
+        }
         val comment = items[position]
         val locationSuffix = if (comment.ipLabel.isNotBlank()) " · ${comment.ipLabel}" else ""
         holder.binding.tvCommentAuthor.text = "${comment.userName}$locationSuffix"

@@ -964,6 +964,40 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/menuAutoPortraitCompanion"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_setting_row"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:nextFocusLeft="@+id/menuAutoPortraitCompanion"
+                    android:nextFocusRight="@+id/menuAutoPortraitCompanion"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="竖屏自动伴看"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/tvValAutoPortrait"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_value_chip"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:text="已开启"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/menuCompanionFont"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
@@ -1243,7 +1277,7 @@
         <!-- Native QR Code Login Modal (No PC Web Navigation Needed) -->
         <LinearLayout
             android:id="@+id/qrLoginOverlay"
-            android:layout_width="440dp"
+            android:layout_width="760dp"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:background="@drawable/bg_sheet_glass"
@@ -1274,9 +1308,9 @@
                 android:textSize="14sp" />
 
             <FrameLayout
-                android:layout_width="360dp"
-                android:layout_height="340dp"
-                android:layout_marginTop="14dp"
+                android:layout_width="700dp"
+                android:layout_height="380dp"
+                android:layout_marginTop="12dp"
                 android:background="#FFFFFF"
                 android:padding="4dp">
 

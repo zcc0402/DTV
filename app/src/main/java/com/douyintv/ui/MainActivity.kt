@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -94,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingAudioFadeIn: Boolean = false
     private val feedReturnStack = FeedReturnStack()
     private var currentVideoUrlIndex: Int = 0
+    private val detailRefreshedIds = hashSetOf<String>()
     private var pendingSeekTargetMs: Long = -1L
     private var pendingSeekDeltaSec: Int = 0
     private var imageAutoPlayPaused: Boolean = false
@@ -276,6 +278,9 @@ class MainActivity : AppCompatActivity() {
                         liveReconnectAttempts = 0
                         binding.centerStatusBox.visibility = View.GONE
                         binding.progressLoading.visibility = View.GONE
+                        if (binding.ivVideoCoverPlaceholder.visibility == View.VISIBLE) {
+                            mainHandler.postDelayed({ fadeOutCoverPlaceholder() }, 180L)
+                        }
                         if (pendingAudioFadeIn) {
                             pendingAudioFadeIn = false
                             startAudioSoftFadeIn()
@@ -349,6 +354,29 @@ class MainActivity : AppCompatActivity() {
                         player.setMediaItem(MediaItem.fromUri(fallbackUrl))
                         player.prepare()
                         player.playWhenReady = true
+                    } else if (item.awemeId !in detailRefreshedIds) {
+                        detailRefreshedIds.add(item.awemeId)
+                        val failedId = item.awemeId
+                        val failedIdx = currentIndex
+                        lifecycleScope.launch {
+                            val fresh = DouyinApi.fetchAwemeDetail(failedId)
+                            if (fresh != null && fresh.video.primaryPlayUrl.isNotBlank() &&
+                                failedIdx in feedItems.indices && feedItems[failedIdx].awemeId == failedId
+                            ) {
+                                feedItems[failedIdx] = fresh
+                                currentVideoUrlIndex = 0
+                                player.setMediaItem(MediaItem.fromUri(fresh.video.primaryPlayUrl))
+                                player.prepare()
+                                player.playWhenReady = true
+                            } else if (currentItem()?.awemeId == failedId) {
+                                Toast.makeText(this@MainActivity, "当前视频源暂时失效，即将自动跳过...", Toast.LENGTH_SHORT).show()
+                                mainHandler.postDelayed({
+                                    if (currentItem()?.awemeId == failedId) {
+                                        if (currentIndex + 1 < feedItems.size) playAt(currentIndex + 1) else loadMoreIfNeeded()
+                                    }
+                                }, 1200L)
+                            }
+                        }
                     } else {
                         Toast.makeText(
                             this@MainActivity,
@@ -458,13 +486,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupCommentDrawer() {
-        commentAdapter = CommentAdapter { pos, comment ->
-            val awemeId = currentItem()?.awemeId ?: return@CommentAdapter
-            lifecycleScope.launch {
-                val resp = DouyinApi.fetchCommentReplies(awemeId, comment.cid)
-                commentAdapter.updateReplies(pos, resp.comments)
-            }
-        }
+        commentAdapter = CommentAdapter(
+            onExpandReplies = { pos, comment ->
+                val awemeId = currentItem()?.awemeId ?: return@CommentAdapter
+                lifecycleScope.launch {
+                    val resp = DouyinApi.fetchCommentReplies(awemeId, comment.cid)
+                    commentAdapter.updateReplies(pos, resp.comments)
+                }
+            },
+            onNearBottom = { loadMoreComments() }
+        )
         val lm = LinearLayoutManager(this)
         binding.rvComments.layoutManager = lm
         binding.rvComments.itemAnimator = null
@@ -545,7 +576,14 @@ class MainActivity : AppCompatActivity() {
             val prefs = DtvApp.instance.prefs
             prefs.splitCompanionMode = !prefs.splitCompanionMode
             applyCompanionTypography()
-        currentItem()?.let { updateCompanionPanel(it) }
+            currentItem()?.let { updateCompanionPanel(it) }
+            refreshQuickMenuLabels()
+        }
+
+        binding.menuAutoPortraitCompanion.setOnClickListener {
+            val prefs = DtvApp.instance.prefs
+            prefs.autoPortraitCompanion = !prefs.autoPortraitCompanion
+            currentItem()?.let { updateCompanionPanel(it) }
             refreshQuickMenuLabels()
         }
 
@@ -703,6 +741,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.tvValCompanionMode.text = if (prefs.splitCompanionMode) "鲜时光风" else "居中沉浸"
+        binding.tvValAutoPortrait.text = if (prefs.autoPortraitCompanion) "已开启" else "已关闭"
         binding.tvValCompanionFont.text = if (prefs.companionLargeText) "大字" else "标准"
         binding.tvValAudioFade.text = if (prefs.audioSoftFadeEnabled) "已开启" else "已关闭"
         binding.tvValAspectMode.text = prefs.videoAspectMode.label
@@ -1585,29 +1624,59 @@ class MainActivity : AppCompatActivity() {
         binding.webQrLogin.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            databaseEnabled = true
             userAgentString = DouyinApiCore.DESKTOP_USER_AGENT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            useWideViewPort = false
+            loadWithOverviewMode = false
+        }
+        binding.webQrLogin.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (activeLayer == UiLayer.QR_LOGIN && newProgress in 1..99) {
+                    binding.tvQrLoginStatus.text = "正在加载抖音官方扫码页（$newProgress%）..."
+                }
+            }
         }
         binding.webQrLogin.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val focusQrJs = """
                     (function() {
-                        function centerLogin() {
-                            var modal = document.querySelector('#login-pannel, [class*="web-login"], [class*="login-guide"], [class*="dy-account"]');
-                            if (modal) {
-                                modal.scrollIntoView({ block: 'center', inline: 'center' });
-                                return true;
-                            }
-                            var btn = document.querySelector('[data-e2e="login-button"]');
-                            if (btn) btn.click();
-                            return false;
+                        if (!document.getElementById('dtv-qr-style')) {
+                            var st = document.createElement('style');
+                            st.id = 'dtv-qr-style';
+                            st.textContent = 'video,header,nav{display:none!important;} body{overflow:hidden!important;background:#fff!important;}';
+                            (document.head || document.documentElement).appendChild(st);
                         }
-                        centerLogin();
-                        setTimeout(centerLogin, 900);
-                        setTimeout(centerLogin, 2200);
+                        function ensureQrVisible() {
+                            var loginBtn = document.querySelector('[data-e2e="login-button"], button[class*="login"]');
+                            var modal = document.querySelector('#login-pannel, [class*="web-login"], [class*="login-guide"], [class*="dy-account"]');
+                            if (!modal && loginBtn) {
+                                loginBtn.click();
+                            }
+                            var qrSwitch = document.querySelector('[class*="qrcode-tab"], [class*="scan-code"], [data-e2e*="qrcode"]');
+                            if (!qrSwitch) {
+                                var els = document.querySelectorAll('span, div, button, a');
+                                for (var i = 0; i < els.length; i++) {
+                                    var t = (els[i].innerText || '').trim();
+                                    if (t === '扫码登录' || t === '二维码登录') { qrSwitch = els[i]; break; }
+                                }
+                            }
+                            if (qrSwitch) qrSwitch.click();
+                            modal = document.querySelector('#login-pannel, [class*="web-login"], [class*="login-guide"], [class*="dy-account"]');
+                            if (modal) {
+                                modal.style.position = 'fixed';
+                                modal.style.top = '50%';
+                                modal.style.left = '50%';
+                                modal.style.transform = 'translate(-50%, -50%) scale(0.88)';
+                                modal.style.zIndex = '999999';
+                                modal.style.margin = '0';
+                            }
+                        }
+                        ensureQrVisible();
+                        setTimeout(ensureQrVisible, 800);
+                        setTimeout(ensureQrVisible, 2000);
+                        setTimeout(ensureQrVisible, 4000);
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(focusQrJs, null)
@@ -1636,7 +1705,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startQrLoginPolling() {
         qrLoginJob?.cancel()
-        binding.tvQrLoginStatus.text = "正在加载抖音官方扫码页..."
+        binding.tvQrLoginStatus.text = "正在加载抖音官方扫码页（0%）..."
         binding.webQrLogin.onResume()
         binding.webQrLogin.loadUrl("https://www.douyin.com/user/self")
 
@@ -1677,11 +1746,19 @@ class MainActivity : AppCompatActivity() {
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> {
                 webCursorY = (webCursorY - step).coerceAtLeast(16f)
-                if (webCursorY <= 48f) webEngine.scrollWebBy(0, -180)
+                if (webCursorY <= 56f) webEngine.scrollWebBy(0, -280)
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 webCursorY = (webCursorY + step).coerceAtMost(h - 16f)
-                if (webCursorY >= h - 48f) webEngine.scrollWebBy(0, 180)
+                if (webCursorY >= h - 56f) webEngine.scrollWebBy(0, 280)
+            }
+            KeyEvent.KEYCODE_CHANNEL_UP -> {
+                webEngine.scrollWebBy(0, -420)
+                return
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                webEngine.scrollWebBy(0, 420)
+                return
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 webCursorX = (webCursorX - step).coerceAtLeast(16f)
@@ -1778,11 +1855,17 @@ class MainActivity : AppCompatActivity() {
         binding.tvValCheckUpdate.text = "下载 0%"
 
         lifecycleScope.launch {
-            val apk = AppUpdater.downloadApk(this@MainActivity, release.apkDownloadUrl) { pct ->
+            val apk = AppUpdater.downloadApk(this@MainActivity, release.apkDownloadUrl) { p ->
                 runOnUiThread {
-                    binding.pbUpdateDownload.progress = pct
-                    binding.tvUpdateProgressLabel.text = "正在下载 ${release.tagName}（$pct%）"
-                    binding.tvValCheckUpdate.text = "下载 $pct%"
+                    binding.pbUpdateDownload.progress = p.percent
+                    val sizePart = if (p.totalBytes > 0L) {
+                        "${AppUpdater.formatMb(p.downloadedBytes)} / ${AppUpdater.formatMb(p.totalBytes)} · "
+                    } else {
+                        ""
+                    }
+                    binding.tvUpdateProgressLabel.text =
+                        "正在下载 ${release.tagName}（${p.percent}% · $sizePart${AppUpdater.formatSpeed(p.speedBytesPerSec)} · ${p.mirrorLabel}）"
+                    binding.tvValCheckUpdate.text = "下载 ${p.percent}%"
                 }
             }
             isUpdatingApp = false

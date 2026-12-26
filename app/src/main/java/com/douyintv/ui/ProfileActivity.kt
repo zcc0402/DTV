@@ -2,6 +2,7 @@ package com.douyintv.ui
 
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -40,11 +41,18 @@ class ProfileActivity : AppCompatActivity() {
         binding.rvMyItems.layoutManager = GridLayoutManager(this, 4)
         binding.rvMyItems.itemAnimator = null
         binding.rvMyItems.adapter = adapter
-        listOf(binding.tabHistory, binding.tabLikes, binding.tabCollections).forEach { TvFocusEffects.attachButtonFocus(it) }
+        listOf(binding.tabHistory, binding.tabLikes, binding.tabCollections, binding.btnClearHistory).forEach { TvFocusEffects.attachButtonFocus(it) }
 
         binding.tabHistory.setOnClickListener { selectTab(Tab.HISTORY) }
         binding.tabLikes.setOnClickListener { selectTab(Tab.LIKES) }
         binding.tabCollections.setOnClickListener { selectTab(Tab.COLLECTIONS) }
+        binding.btnClearHistory.setOnClickListener {
+            DtvApp.instance.historyStore.clear()
+            if (currentTab == Tab.HISTORY) {
+                showList(emptyList(), "已清空本地观看历史")
+            }
+            Toast.makeText(this, "已清空观看历史", Toast.LENGTH_SHORT).show()
+        }
 
         val loggedIn = DouyinApi.isLoggedIn()
         binding.tvLoginStatus.text = if (loggedIn) "已登录" else "未登录（仅本地历史可用）"

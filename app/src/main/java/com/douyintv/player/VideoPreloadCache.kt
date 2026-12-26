@@ -25,7 +25,7 @@ import java.io.File
 @OptIn(UnstableApi::class)
 object VideoPreloadCache {
 
-    private const val MAX_CACHE_BYTES = 80L * 1024L * 1024L
+    private const val MAX_CACHE_BYTES = 200L * 1024L * 1024L
     private const val PRELOAD_BYTES = 1_500_000L
     private const val ALREADY_CACHED_THRESHOLD = 256_000L
 

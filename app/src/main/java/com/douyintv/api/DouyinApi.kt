@@ -18,6 +18,9 @@ object DouyinApi {
     suspend fun fetchFeed(tab: ChannelTab, cursor: Long = 0L, count: Int = 12): FeedResponse =
         DouyinFeedApi.fetchFeed(tab, cursor, count)
 
+    suspend fun fetchAwemeDetail(awemeId: String): com.douyintv.model.AwemeItem? =
+        DouyinFeedApi.fetchAwemeDetail(awemeId)
+
     suspend fun fetchMixVideos(mixId: String, cursor: Long = 0L): FeedResponse =
         DouyinFeedApi.fetchMixVideos(mixId, cursor)
 

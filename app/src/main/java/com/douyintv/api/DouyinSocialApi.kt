@@ -28,7 +28,7 @@ object DouyinSocialApi {
         awemeId: String,
         commentId: String,
         cursor: Long = 0L,
-        count: Int = 10
+        count: Int = 20
     ): CommentResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/comment/list/reply/",

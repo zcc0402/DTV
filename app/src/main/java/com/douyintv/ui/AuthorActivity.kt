@@ -68,12 +68,18 @@ class AuthorActivity : AppCompatActivity() {
             worksAdapter.submitList(works.items)
             if (works.items.isNotEmpty()) {
                 TvFocusEffects.focusRecyclerPosition(binding.rvAuthorWorks, 0)
+            } else {
+                Toast.makeText(this@AuthorActivity, "暂未获取到该博主公开作品", Toast.LENGTH_SHORT).show()
+                binding.btnProfileFollow.requestFocus()
             }
         }
     }
 
     private fun toggleFollow() {
-        val author = currentAuthor ?: return
+        val author = currentAuthor ?: run {
+            Toast.makeText(this, "正在加载博主信息，请稍后再试", Toast.LENGTH_SHORT).show()
+            return
+        }
         val nextState = !author.isFollowed
         lifecycleScope.launch {
             val ok = DouyinApi.setFollow(uid.ifBlank { author.uid }, secUid, nextState)

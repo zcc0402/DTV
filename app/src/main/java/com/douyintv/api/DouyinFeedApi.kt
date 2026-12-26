@@ -91,6 +91,21 @@ object DouyinFeedApi {
         return DouyinJsonParser.parseFeedResponse(json)
     }
 
+    suspend fun fetchAwemeDetail(awemeId: String): AwemeItem? {
+        if (awemeId.isBlank() || awemeId.startsWith("live_")) return null
+        val json = DouyinApiCore.get(
+            "/aweme/v1/web/aweme/detail/",
+            mapOf("aweme_id" to awemeId)
+        ) ?: return null
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val detail = root.optJSONObject("aweme_detail") ?: return@runCatching null
+            DouyinJsonParser.parseFeedResponse(
+                org.json.JSONObject().put("aweme_list", org.json.JSONArray().put(detail)).toString()
+            ).items.firstOrNull()
+        }.getOrNull()
+    }
+
     suspend fun fetchMixVideos(mixId: String, cursor: Long = 0L, count: Int = 20): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/mix/aweme/",

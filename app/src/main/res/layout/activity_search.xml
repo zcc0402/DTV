@@ -32,7 +32,7 @@
                 android:hint="输入视频、图文或博主关键词"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
-                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusDown="@+id/rvSearchResults"
                 android:nextFocusRight="@+id/btnDoSearch"
                 android:paddingHorizontal="16dp"
                 android:singleLine="true"
@@ -49,14 +49,31 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusDown="@+id/rvSearchResults"
                 android:nextFocusLeft="@+id/etSearchQuery"
-                android:nextFocusRight="@+id/tabVideos"
-                android:paddingHorizontal="24dp"
+                android:nextFocusRight="@+id/btnClearSearch"
+                android:paddingHorizontal="20dp"
                 android:text="搜索"
                 android:textColor="@color/color_pill_text"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnClearSearch"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_focus_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:nextFocusDown="@+id/rvSearchResults"
+                android:nextFocusLeft="@+id/btnDoSearch"
+                android:nextFocusRight="@+id/tabVideos"
+                android:paddingHorizontal="14dp"
+                android:text="清空"
+                android:textColor="@color/color_pill_text"
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tabVideos"
@@ -67,8 +84,8 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@+id/rvHotSearch"
-                android:nextFocusLeft="@+id/btnDoSearch"
+                android:nextFocusDown="@+id/rvSearchResults"
+                android:nextFocusLeft="@+id/btnClearSearch"
                 android:nextFocusRight="@+id/tabUsers"
                 android:paddingHorizontal="16dp"
                 android:text="作品"
@@ -84,7 +101,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusDown="@+id/rvSearchResults"
                 android:nextFocusLeft="@+id/tabVideos"
                 android:nextFocusRight="@+id/tabUsers"
                 android:paddingHorizontal="16dp"
@@ -142,7 +159,7 @@
             android:layout_weight="1"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:nextFocusUp="@+id/rvHotSearch" />
+            android:nextFocusUp="@+id/btnDoSearch" />
     </LinearLayout>
 
     <!-- Right: LAN Mobile QR Search Card (tvOS Glass) -->
