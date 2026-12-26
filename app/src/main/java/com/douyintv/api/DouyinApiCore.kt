@@ -1,13 +1,19 @@
 package com.douyintv.api
 
 import android.webkit.CookieManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 
 /**
  * Core transport bridge for Douyin Web API calls.
- * Routes signed API requests through the active DouyinWebEngine and supplies
+ * Routes signed API requests through the active DouyinWebEngine, provides direct OkHttp
+ * transport for cross-origin live.douyin.com endpoints (bypassing browser CORS), and supplies
  * authenticated headers for Media3 ExoPlayer and Coil.
  */
 object DouyinApiCore {
@@ -21,6 +27,15 @@ object DouyinApiCore {
 
     @Volatile
     private var engine: DouyinWebEngine? = null
+
+    private val directClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     fun attachEngine(webEngine: DouyinWebEngine) {
         engine = webEngine
@@ -36,9 +51,11 @@ object DouyinApiCore {
 
     fun isLoggedIn(): Boolean = engine?.checkLoginCookie() == true
 
-    fun currentCookie(): String {
+    fun currentCookie(domainUrl: String = BASE_URL): String {
         return runCatching {
-            CookieManager.getInstance().getCookie(BASE_URL)
+            val cm = CookieManager.getInstance()
+            val primary = cm.getCookie(domainUrl).orEmpty()
+            if (primary.isNotBlank()) primary else cm.getCookie(BASE_URL).orEmpty()
         }.getOrNull().orEmpty()
     }
 
@@ -53,17 +70,46 @@ object DouyinApiCore {
         return headers
     }
 
+    suspend fun fetchRawUrl(fullUrl: String, timeoutMs: Long = 10_000L): String? {
+        val eng = waitForEngine() ?: return null
+        return eng.executeFetch(fullUrl, method = "GET", timeoutMs = timeoutMs)
+    }
+
+    suspend fun extractDomQrDataUrl(timeoutMs: Long = 6_000L): String? {
+        val eng = waitForEngine() ?: return null
+        return eng.extractDomQrDataUrl(timeoutMs = timeoutMs)
+    }
+
+    fun closeDomLoginModal() {
+        engine?.closeDomLoginModal()
+    }
+
     suspend fun get(path: String, params: Map<String, String> = emptyMap()): String? {
         val eng = waitForEngine() ?: return null
         val fullUrl = buildUrl(BASE_URL, path, defaultWebParams() + params)
         return eng.executeFetch(fullUrl, method = "GET")
     }
 
-    suspend fun getLive(path: String, params: Map<String, String> = emptyMap()): String? {
-        val eng = waitForEngine() ?: return null
-        val fullUrl = buildUrl(LIVE_BASE_URL, path, defaultWebParams() + params)
-        return eng.executeFetch(fullUrl, method = "GET")
-    }
+    /**
+     * Direct OkHttp GET for live.douyin.com endpoints to avoid WebView cross-origin CORS blocks.
+     */
+    suspend fun directGetLive(path: String, params: Map<String, String> = emptyMap()): String? =
+        withContext(Dispatchers.IO) {
+            val fullUrl = buildUrl(LIVE_BASE_URL, path, defaultWebParams() + params)
+            val cookie = currentCookie(LIVE_BASE_URL)
+            val req = Request.Builder()
+                .url(fullUrl)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Referer", "$LIVE_BASE_URL/")
+                .header("Accept", "application/json, text/plain, */*")
+                .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
+                .build()
+            runCatching {
+                directClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string() else null
+                }
+            }.getOrNull()
+        }
 
     suspend fun post(
         path: String,

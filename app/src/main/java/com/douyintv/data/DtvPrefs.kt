@@ -61,18 +61,6 @@ class DtvPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SEEN_ONBOARDING, false)
         set(value) = prefs.edit().putBoolean(KEY_SEEN_ONBOARDING, value).apply()
 
-    var githubRepo: String
-        get() = prefs.getString(KEY_GITHUB_REPO, "zcc0402/DTV").orEmpty().ifBlank { "zcc0402/DTV" }
-        set(value) = prefs.edit().putString(KEY_GITHUB_REPO, value.trim()).apply()
-
-    var autoCheckUpdateEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATE, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, value).apply()
-
-    var skippedUpdateVersion: String
-        get() = prefs.getString(KEY_SKIPPED_UPDATE_VER, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_SKIPPED_UPDATE_VER, value.trim()).apply()
-
     var lastChannel: ChannelTab
         get() {
             val saved = prefs.getString(KEY_LAST_CHANNEL, ChannelTab.RECOMMEND.name)
@@ -92,9 +80,6 @@ class DtvPrefs(context: Context) {
         private const val KEY_CLEAR_SCREEN = "clear_screen"
         private const val KEY_SEEN_ONBOARDING = "seen_onboarding"
         private const val KEY_LAST_CHANNEL = "last_channel"
-        private const val KEY_GITHUB_REPO = "github_repo"
-        private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
-        private const val KEY_SKIPPED_UPDATE_VER = "skipped_update_ver"
 
         val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     }
