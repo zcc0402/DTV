@@ -16,9 +16,7 @@ object DouyinSocialApi {
                 "aweme_id" to awemeId,
                 "cursor" to cursor.toString(),
                 "count" to count.toString(),
-                "item_type" to "0",
-                "whale_cut_token" to "",
-                "cut_version" to "1"
+                "item_type" to "0"
             )
         ) ?: return CommentResponse(emptyList(), false, 0L, 0L)
         return DouyinJsonParser.parseCommentsResponse(json)
@@ -36,10 +34,7 @@ object DouyinSocialApi {
                 "item_id" to awemeId,
                 "comment_id" to commentId,
                 "cursor" to cursor.toString(),
-                "count" to count.toString(),
-                "item_type" to "0",
-                "from_page" to "video",
-                "cut_version" to "1"
+                "count" to count.toString()
             )
         ) ?: return CommentResponse(emptyList(), false, 0L, 0L)
         return DouyinJsonParser.parseCommentsResponse(json)
