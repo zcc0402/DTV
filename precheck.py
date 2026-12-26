@@ -132,10 +132,13 @@ def check_proguard_rules() -> None:
 
 def check_build_config() -> None:
     txt = BUILD_GRADLE.read_text(encoding="utf-8")
-    for token in ["compileSdk = 34", "minSdk = 26", "targetSdk = 34", "isMinifyEnabled = true"]:
+    for token in ["compileSdk = 34", "minSdk = 26", "targetSdk = 34"]:
         if token not in txt:
             fail(f"app/build.gradle.kts missing expected config: {token}")
             return
+    if "isMinifyEnabled = true" not in txt and "isMinifyEnabled = !isFastRelease" not in txt:
+        fail("app/build.gradle.kts missing R8 release minify config")
+        return
     if not (APP_DIR / "dtv-release.jks").exists():
         fail("Missing release keystore: app/dtv-release.jks")
         return
@@ -221,6 +224,137 @@ def run_gradle_and_apk_gate() -> None:
 
 
 
+
+VALID_KT_ESCAPES = set("tbnr'\"\\$")
+
+
+def check_kotlin_syntax_and_escapes() -> None:
+    kt_files = sorted(SRC_DIR.rglob("*.kt")) + sorted((APP_DIR / "src/test/java").rglob("*.kt"))
+    issues: list[str] = []
+    for path in kt_files:
+        rel = str(path.relative_to(ROOT))
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        in_raw = False
+        in_block = False
+        for idx, line in enumerate(lines, 1):
+            i, n = 0, len(line)
+            in_str = False
+            while i < n:
+                if in_block:
+                    if line[i:i+2] == "*/":
+                        in_block = False; i += 2
+                    else:
+                        i += 1
+                    continue
+                if in_raw:
+                    if line[i:i+3] == '"""':
+                        in_raw = False; i += 3
+                    else:
+                        i += 1
+                    continue
+                if not in_str:
+                    if line[i:i+2] == "//": break
+                    if line[i:i+2] == "/*": in_block = True; i += 2; continue
+                    if line[i:i+3] == '"""': in_raw = True; i += 3; continue
+                    if line[i] == "'":
+                        i += 2 if (i + 1 < n and line[i + 1] == "\\") else 1
+                        if i < n and line[i] == "'": i += 1
+                        continue
+                    if line[i] == '"': in_str = True; i += 1; continue
+                    i += 1
+                else:
+                    if line[i] == "\\":
+                        if i + 1 < n:
+                            nxt = line[i + 1]
+                            if nxt == "u":
+                                hex_part = line[i + 2:i + 6]
+                                if len(hex_part) != 4 or not all(c in "0123456789abcdefABCDEF" for c in hex_part):
+                                    issues.append(f"[KT-ESCAPE] Invalid unicode escape \\u{hex_part} at {rel}:{idx}")
+                                i += 6; continue
+                            elif nxt not in VALID_KT_ESCAPES:
+                                issues.append(
+                                    f"[KT-ESCAPE] Illegal Kotlin string escape '\\{nxt}' at {rel}:{idx} "
+                                    f'(use raw """...""" or double backslash \\\\{nxt})'
+                                )
+                        i += 2; continue
+                    if line[i] == '"': in_str = False; i += 1; continue
+                    i += 1
+            if in_str:
+                issues.append(f"[KT-STR] Unclosed string / literal newline at {rel}:{idx}")
+            for m in re.finditer(r"\$[A-Za-z_][A-Za-z0-9_]*[\u4e00-\u9fff]", line):
+                issues.append(f"[KT-INTERP] Missing braces around {m.group(0)} at {rel}:{idx}")
+            if re.search(r"\b(buildList|buildMap|buildSet)\s*\{", line):
+                issues.append(f"[KT-TYPE] Untyped collection builder at {rel}:{idx}: {line.strip()}")
+
+        i, n = 0, len(text)
+        stack: list[str] = []
+        in_str = in_raw = in_line = in_block = False
+        while i < n:
+            c = text[i]
+            if in_line:
+                if c == "\n": in_line = False
+                i += 1; continue
+            if in_block:
+                if text[i:i+2] == "*/": in_block = False; i += 2
+                else: i += 1
+                continue
+            if in_raw:
+                if text[i:i+3] == '"""': in_raw = False; i += 3
+                else: i += 1
+                continue
+            if in_str:
+                if c == "\\": i += 2; continue
+                if c == '"': in_str = False
+                i += 1; continue
+            if text[i:i+2] == "//": in_line = True; i += 2; continue
+            if text[i:i+2] == "/*": in_block = True; i += 2; continue
+            if text[i:i+3] == '"""': in_raw = True; i += 3; continue
+            if c == '"': in_str = True; i += 1; continue
+            if c == "'":
+                i += 3 if (i + 1 < n and text[i + 1] == "\\") else 2
+                if i < n and text[i] == "'": i += 1
+                continue
+            if c in "({[": stack.append(c)
+            elif c in ")}]":
+                if not stack or {"(": ")", "{": "}", "[": "]"}[stack[-1]] != c:
+                    issues.append(f"[KT-BALANCE] Unbalanced {c} in {rel}")
+                    break
+                stack.pop()
+            i += 1
+        if stack:
+            issues.append(f"[KT-BALANCE] Unclosed {stack[-1]} in {rel}")
+
+    if issues:
+        fail("Kotlin static checks failed:\n  " + "\n  ".join(issues))
+    else:
+        ok(f"All {len(kt_files)} Kotlin files (main + test) passed string/escape/interpolation/brace checks")
+
+
+def check_dangling_next_focus() -> None:
+    ns = "{http://schemas.android.com/apk/res/android}"
+    issues: list[str] = []
+    for lf in sorted((RES_DIR / "layout").glob("*.xml")):
+        root_el = ET.parse(lf).getroot()
+        local_ids = {
+            vid.split("/", 1)[1]
+            for el in root_el.iter()
+            for vid in [el.attrib.get(ns + "id", "")]
+            if "/" in vid
+        }
+        for el in root_el.iter():
+            for attr in ("nextFocusUp", "nextFocusDown", "nextFocusLeft", "nextFocusRight"):
+                val = el.attrib.get(ns + attr, "")
+                if val.startswith("@id/") or val.startswith("@+id/"):
+                    ref = val.split("/", 1)[1]
+                    if ref not in local_ids:
+                        issues.append(f"{lf.relative_to(ROOT)}: dangling {attr}={val}")
+    if issues:
+        fail("Dangling nextFocus references found:\n  " + "\n  ".join(issues))
+    else:
+        ok("Zero dangling nextFocus* references across all layout XMLs")
+
+
 def check_tv_focus_hygiene() -> None:
     themes = (RES_DIR / "values/themes.xml").read_text(encoding="utf-8")
     main_xml = (RES_DIR / "layout/activity_main.xml").read_text(encoding="utf-8")
@@ -248,6 +382,8 @@ def main() -> int:
     check_manifest_and_tv_assets()
     check_proguard_rules()
     check_build_config()
+    check_kotlin_syntax_and_escapes()
+    check_dangling_next_focus()
     check_tv_focus_hygiene()
     if full:
         run_gradle_and_apk_gate()

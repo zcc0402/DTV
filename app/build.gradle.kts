@@ -36,8 +36,9 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            val isFastRelease = (findProperty("fastRelease") as? String)?.toBoolean() == true
+            isMinifyEnabled = !isFastRelease
+            isShrinkResources = !isFastRelease
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
