@@ -351,23 +351,35 @@ class DouyinWebEngine(
                 window.__dtvFetch = function(payloadStr) {
                     try {
                         var cfg = JSON.parse(payloadStr);
-                        var opts = {
-                            method: cfg.method || 'GET',
-                            credentials: 'include',
-                            headers: { 'Accept': 'application/json, text/plain, */*' }
-                        };
+                        var method = cfg.method || 'GET';
+                        // Prefer XMLHttpRequest so ByteDance bdms/acrawler XHR hooks sign a_bogus/msToken natively
+                        var xhr = new XMLHttpRequest();
+                        xhr.open(method, cfg.url, true);
+                        xhr.withCredentials = true;
+                        xhr.timeout = 11000;
+                        try { xhr.setRequestHeader('Accept', 'application/json, text/plain, */*'); } catch(_) {}
                         if (cfg.body) {
-                            opts.body = cfg.body;
-                            opts.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+                            try { xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8'); } catch(_) {}
                         }
-                        window.fetch(cfg.url, opts)
-                            .then(function(resp) { return resp.text(); })
-                            .then(function(txt) {
-                                if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, txt || '');
-                            })
-                            .catch(function(err) {
-                                if (window.DtvBridge) window.DtvBridge.onFetchError(cfg.id, String(err));
-                            });
+                        xhr.onload = function() {
+                            if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, xhr.responseText || '');
+                        };
+                        xhr.onerror = function() {
+                            // Fallback to fetch if XHR fails (e.g., cross-origin preflight quirk)
+                            var opts = { method: method, credentials: 'include' };
+                            if (cfg.body) {
+                                opts.body = cfg.body;
+                                opts.headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+                            }
+                            window.fetch(cfg.url, opts)
+                                .then(function(r) { return r.text(); })
+                                .then(function(t) { if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, t || ''); })
+                                .catch(function(err) { if (window.DtvBridge) window.DtvBridge.onFetchError(cfg.id, String(err)); });
+                        };
+                        xhr.ontimeout = function() {
+                            if (window.DtvBridge) window.DtvBridge.onFetchError(cfg.id, 'timeout');
+                        };
+                        xhr.send(cfg.body || null);
                     } catch(e) {
                         try {
                             var c = JSON.parse(payloadStr);

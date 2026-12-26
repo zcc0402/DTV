@@ -26,6 +26,16 @@ class CommentAdapter(
         notifyDataSetChanged()
     }
 
+    fun appendComments(newItems: List<CommentItem>) {
+        if (newItems.isEmpty()) return
+        val existingIds = items.map { it.cid }.toHashSet()
+        val fresh = newItems.filter { it.cid !in existingIds }
+        if (fresh.isEmpty()) return
+        val start = items.size
+        items.addAll(fresh)
+        notifyItemRangeInserted(start, fresh.size)
+    }
+
     fun markLoadingReplies(position: Int) {
         if (position !in items.indices) return
         loadingPositions.add(position)

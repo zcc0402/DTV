@@ -6,15 +6,21 @@ import com.douyintv.model.ChannelTab
 import com.douyintv.model.DouyinJsonParser
 import com.douyintv.model.FeedResponse
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Domain API for short-video, collection (mix), image-text post, and live feeds.
- * Aggregates live rooms from direct live.douyin.com endpoints AND naturally discovered
- * cell_room live cards from the main feed.
+ * Tracks incrementing refresh_index across pagination calls so Douyin's recommend/channel
+ * feeds return fresh batches instead of repeating page 1.
  */
 object DouyinFeedApi {
 
     private val discoveredLivePool = CopyOnWriteArrayList<AwemeItem>()
+    private val refreshIndexCounter = AtomicInteger(1)
+
+    fun resetPagination() {
+        refreshIndexCounter.set(1)
+    }
 
     fun recordDiscoveredLiveRooms(items: List<AwemeItem>) {
         val existingIds = discoveredLivePool.map { it.awemeId }.toHashSet()
@@ -30,11 +36,17 @@ object DouyinFeedApi {
     }
 
     suspend fun fetchFeed(tab: ChannelTab, cursor: Long = 0L, count: Int = 12): FeedResponse {
+        val pageIdx = if (cursor == 0L) {
+            refreshIndexCounter.set(1)
+            1
+        } else {
+            refreshIndexCounter.incrementAndGet()
+        }
         val resp = when (tab) {
-            ChannelTab.RECOMMEND -> fetchRecommend(count)
+            ChannelTab.RECOMMEND -> fetchRecommend(count, pageIdx)
             ChannelTab.FOLLOWING -> fetchFollowing(cursor, count)
             ChannelTab.LIVE -> fetchLiveFeed(count)
-            else -> fetchChannel(tab.tagId, count)
+            else -> fetchChannel(tab.tagId, count, pageIdx)
         }
         if (tab != ChannelTab.LIVE) {
             recordDiscoveredLiveRooms(resp.items)
@@ -42,12 +54,12 @@ object DouyinFeedApi {
         return resp
     }
 
-    suspend fun fetchRecommend(count: Int = 12): FeedResponse {
+    suspend fun fetchRecommend(count: Int = 12, refreshIndex: Int = 1): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/tab/feed/",
             mapOf(
                 "count" to count.toString(),
-                "refresh_index" to "1",
+                "refresh_index" to refreshIndex.toString(),
                 "video_type_select" to "1"
             )
         ) ?: return FeedResponse(emptyList(), false)
@@ -67,13 +79,13 @@ object DouyinFeedApi {
         return DouyinJsonParser.parseFeedResponse(json)
     }
 
-    suspend fun fetchChannel(tagId: String, count: Int = 12): FeedResponse {
+    suspend fun fetchChannel(tagId: String, count: Int = 12, refreshIndex: Int = 1): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/channel/feed/",
             mapOf(
                 "tag_id" to tagId,
                 "count" to count.toString(),
-                "refresh_index" to "1"
+                "refresh_index" to refreshIndex.toString()
             )
         ) ?: return FeedResponse(emptyList(), false)
         return DouyinJsonParser.parseFeedResponse(json)
@@ -92,7 +104,6 @@ object DouyinFeedApi {
     }
 
     suspend fun fetchLiveFeed(count: Int = 15): FeedResponse {
-        // 1. Primary: Direct OkHttp to live.douyin.com partition detail room API (bypasses CORS)
         val partitionJson = DouyinApiCore.directGetLive(
             "/webcast/web/partition/detail/room/",
             mapOf(
@@ -112,7 +123,6 @@ object DouyinFeedApi {
             }
         }
 
-        // 2. Secondary: Direct OkHttp to live.douyin.com webcast feed
         val feedJson = DouyinApiCore.directGetLive(
             "/webcast/web/feed/",
             mapOf(
@@ -132,7 +142,6 @@ object DouyinFeedApi {
             }
         }
 
-        // 3. Fallback: Live rooms discovered passively from recommend/hot feed cell_room cards
         if (discoveredLivePool.isNotEmpty()) {
             return FeedResponse(items = discoveredLivePool.toList(), hasMore = false)
         }

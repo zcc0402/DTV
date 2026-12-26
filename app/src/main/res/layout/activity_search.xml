@@ -6,23 +6,25 @@
     android:orientation="horizontal"
     android:padding="28dp">
 
-    <!-- Left: Search Bar & Results Grid -->
+    <!-- Left: Search Bar, Real-Time Hot Search Chips & Results Grid -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <EditText
                 android:id="@+id/etSearchQuery"
-                android:nextFocusRight="@+id/btnDoSearch"
-                android:nextFocusDown="@+id/rvSearchResults"
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
@@ -30,6 +32,8 @@
                 android:hint="输入视频、图文或博主关键词"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
+                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusRight="@+id/btnDoSearch"
                 android:paddingHorizontal="16dp"
                 android:singleLine="true"
                 android:textColor="@color/text_primary"
@@ -38,15 +42,16 @@
 
             <TextView
                 android:id="@+id/btnDoSearch"
-                android:nextFocusLeft="@+id/etSearchQuery"
-                android:nextFocusRight="@+id/tabVideos"
-                android:nextFocusDown="@+id/rvSearchResults"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginStart="12dp"
                 android:background="@drawable/bg_focus_pill"
+                android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
+                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusLeft="@+id/etSearchQuery"
+                android:nextFocusRight="@+id/tabVideos"
                 android:paddingHorizontal="24dp"
                 android:text="搜索"
                 android:textColor="@color/color_pill_text"
@@ -55,15 +60,16 @@
 
             <TextView
                 android:id="@+id/tabVideos"
-                android:nextFocusLeft="@+id/btnDoSearch"
-                android:nextFocusRight="@+id/tabUsers"
-                android:nextFocusDown="@+id/rvSearchResults"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:layout_marginStart="12dp"
                 android:background="@drawable/bg_focus_pill"
+                android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
+                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusLeft="@+id/btnDoSearch"
+                android:nextFocusRight="@+id/tabUsers"
                 android:paddingHorizontal="16dp"
                 android:text="作品"
                 android:textColor="@color/color_pill_text"
@@ -71,50 +77,83 @@
 
             <TextView
                 android:id="@+id/tabUsers"
-                android:nextFocusLeft="@+id/tabVideos"
-                android:nextFocusRight="@+id/tabUsers"
-                android:nextFocusDown="@+id/rvSearchResults"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_focus_pill"
+                android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
+                android:nextFocusDown="@+id/rvHotSearch"
+                android:nextFocusLeft="@+id/tabVideos"
+                android:nextFocusRight="@+id/tabUsers"
                 android:paddingHorizontal="16dp"
                 android:text="博主"
                 android:textColor="@color/color_pill_text"
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <!-- Real-Time Douyin Hot Search Strip -->
+        <LinearLayout
+            android:id="@+id/hotSearchContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:text="抖音热搜"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvHotSearch"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:nextFocusDown="@+id/rvSearchResults"
+                android:nextFocusUp="@+id/btnDoSearch" />
+        </LinearLayout>
+
         <TextView
             android:id="@+id/tvSearchStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="输入关键词或右侧手机扫码推送搜索词"
+            android:layout_marginTop="10dp"
+            android:text="输入关键词、点选上方热搜词，或右侧手机扫码推片"
             android:textColor="@color/text_tertiary"
             android:textSize="13sp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvSearchResults"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:nextFocusUp="@+id/btnDoSearch"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="12dp"
-            android:layout_weight="1" />
+            android:layout_marginTop="10dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:nextFocusUp="@+id/rvHotSearch" />
     </LinearLayout>
 
-    <!-- Right: LAN Mobile QR Search Card -->
+    <!-- Right: LAN Mobile QR Search Card (tvOS Glass) -->
     <LinearLayout
-        android:layout_width="240dp"
+        android:layout_width="244dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="24dp"
-        android:background="@color/surface_elevated"
+        android:background="@drawable/bg_sheet_glass"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="20dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -140,7 +179,8 @@
             android:layout_marginTop="14dp"
             android:background="#FFFFFF"
             android:contentDescription="@null"
-            android:padding="6dp" />
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
 
         <TextView
             android:id="@+id/tvLanUrl"

@@ -351,21 +351,37 @@ object DouyinJsonParser {
         val urls = linkedSetOf<String>()
         var bestBitRate = 0L
 
+        // Prefer direct CDN URLs (douyinvod/bytegoofy) over 302 redirect endpoints (/aweme/v1/play/)
+        fun sortDirectCdnFirst(raw: List<String>): List<String> =
+            raw.sortedBy { u -> if (u.contains("/aweme/v1/play/")) 1 else 0 }
+
         val bitRates = video.optJSONArray("bit_rate")
         if (bitRates != null && bitRates.length() > 0) {
-            val candidates = mutableListOf<Pair<Long, List<String>>>()
+            data class StreamCand(val score: Int, val rate: Long, val urls: List<String>)
+            val candidates = mutableListOf<StreamCand>()
             for (i in 0 until bitRates.length()) {
                 val br = bitRates.optJSONObject(i) ?: continue
+                val codecFlag = br.optInt("is_bytevc1", 0)
+                // Skip ByteVC2 / H.266 (codecFlag == 2) which stalls or fails on TV hardware decoders
+                if (codecFlag == 2) continue
                 val rate = br.optLong("bit_rate", 0L)
-                val list = allHttpUrls(br.optJSONObject("play_addr")?.optJSONArray("url_list"))
-                if (list.isNotEmpty()) candidates.add(rate to list)
+                val list = sortDirectCdnFirst(allHttpUrls(br.optJSONObject("play_addr")?.optJSONArray("url_list")))
+                if (list.isEmpty()) continue
+                // Sweet spot for fast-start crisp 1080p TV playback: 800Kbps..4.5Mbps first
+                val tierScore = when {
+                    rate in 800_000L..4_500_000L -> 3
+                    rate in 300_000L until 800_000L -> 2
+                    rate > 4_500_000L -> 1
+                    else -> 0
+                }
+                candidates.add(StreamCand(tierScore, rate, list))
             }
-            candidates.sortByDescending { it.first }
-            candidates.firstOrNull()?.let { bestBitRate = it.first }
-            candidates.forEach { (_, list) -> urls.addAll(list) }
+            candidates.sortWith(compareByDescending<StreamCand> { it.score }.thenByDescending { it.rate })
+            candidates.firstOrNull()?.let { bestBitRate = it.rate }
+            candidates.forEach { urls.addAll(it.urls) }
         }
 
-        urls.addAll(allHttpUrls(video.optJSONObject("play_addr")?.optJSONArray("url_list")))
+        urls.addAll(sortDirectCdnFirst(allHttpUrls(video.optJSONObject("play_addr")?.optJSONArray("url_list"))))
 
         val cover = firstUrl(video.optJSONObject("origin_cover"))
             .ifBlank { firstUrl(video.optJSONObject("cover")) }

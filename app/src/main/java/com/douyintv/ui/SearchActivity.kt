@@ -2,11 +2,19 @@ package com.douyintv.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.douyintv.R
 import com.douyintv.api.DouyinApi
 import com.douyintv.data.DouyinLinkParser
 import com.douyintv.data.LanSearchServer
@@ -22,14 +30,22 @@ class SearchActivity : AppCompatActivity() {
     private var lanServer: LanSearchServer? = null
     private var showingUsers: Boolean = false
 
-    private val videoAdapter: MediaCardAdapter by lazy { MediaCardAdapter { index, _ ->
-        val items = videoAdapter.currentItems()
-        if (items.isNotEmpty()) {
-            val query = binding.etSearchQuery.text?.toString().orEmpty()
-            SessionFeedBridge.setPending("搜索：$query", items, index)
-            finish()
+    private val hotWordAdapter = HotWordAdapter { word ->
+        binding.etSearchQuery.setText(word)
+        binding.etSearchQuery.setSelection(word.length)
+        runSearch()
+    }
+
+    private val videoAdapter: MediaCardAdapter by lazy {
+        MediaCardAdapter { index, _ ->
+            val items = videoAdapter.currentItems()
+            if (items.isNotEmpty()) {
+                val query = binding.etSearchQuery.text?.toString().orEmpty()
+                SessionFeedBridge.setPending("搜索：$query", items, index)
+                finish()
+            }
         }
-    } }
+    }
 
     private val userAdapter = AuthorCardAdapter { author ->
         val intent = Intent(this, AuthorActivity::class.java).apply {
@@ -45,10 +61,18 @@ class SearchActivity : AppCompatActivity() {
         binding = ActivitySearchBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        binding.rvHotSearch.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvHotSearch.itemAnimator = null
+        binding.rvHotSearch.adapter = hotWordAdapter
+
         binding.rvSearchResults.layoutManager = GridLayoutManager(this, 3)
         binding.rvSearchResults.itemAnimator = null
         binding.rvSearchResults.adapter = videoAdapter
-        listOf(binding.btnDoSearch, binding.tabVideos, binding.tabUsers).forEach { TvFocusEffects.attachButtonFocus(it) }
+
+        listOf(binding.btnDoSearch, binding.tabVideos, binding.tabUsers).forEach {
+            TvFocusEffects.attachButtonFocus(it)
+        }
         updateTabSelection()
 
         binding.btnDoSearch.setOnClickListener { runSearch() }
@@ -76,7 +100,18 @@ class SearchActivity : AppCompatActivity() {
         }
 
         startLanQrServer()
+        loadHotSearchWords()
         binding.btnDoSearch.requestFocus()
+    }
+
+    private fun loadHotSearchWords() {
+        lifecycleScope.launch {
+            val words = DouyinApi.fetchHotSearchList(12)
+            if (words.isNotEmpty()) {
+                hotWordAdapter.submit(words)
+                binding.hotSearchContainer.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun startLanQrServer() {
@@ -157,5 +192,49 @@ class SearchActivity : AppCompatActivity() {
         lanServer?.stop()
         lanServer = null
         super.onDestroy()
+    }
+
+    private class HotWordAdapter(
+        private val onClickWord: (String) -> Unit
+    ) : RecyclerView.Adapter<HotWordAdapter.ChipHolder>() {
+
+        private val words = mutableListOf<String>()
+
+        fun submit(list: List<String>) {
+            words.clear()
+            words.addAll(list)
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChipHolder {
+            val density = parent.resources.displayMetrics.density
+            val tv = TextView(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (34 * density).toInt()
+                ).apply {
+                    marginEnd = (8 * density).toInt()
+                }
+                setBackgroundResource(R.drawable.bg_focus_pill)
+                setTextColor(ContextCompat.getColorStateList(context, R.color.color_pill_text))
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setPadding((14 * density).toInt(), 0, (14 * density).toInt(), 0)
+                isFocusable = true
+                isClickable = true
+                TvFocusEffects.attachButtonFocus(this, scale = 1.05f)
+            }
+            return ChipHolder(tv)
+        }
+
+        override fun onBindViewHolder(holder: ChipHolder, position: Int) {
+            val word = words[position]
+            holder.tv.text = "${position + 1}. $word"
+            holder.tv.setOnClickListener { onClickWord(word) }
+        }
+
+        override fun getItemCount(): Int = words.size
+
+        class ChipHolder(val tv: TextView) : RecyclerView.ViewHolder(tv)
     }
 }

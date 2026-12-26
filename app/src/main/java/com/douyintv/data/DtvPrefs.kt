@@ -26,6 +26,10 @@ class DtvPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SPLIT_COMPANION, true)
         set(value) = prefs.edit().putBoolean(KEY_SPLIT_COMPANION, value).apply()
 
+    var autoPortraitCompanion: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PORTRAIT_COMPANION, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PORTRAIT_COMPANION, value).apply()
+
     var companionLargeText: Boolean
         get() = prefs.getBoolean(KEY_COMPANION_LARGE_TEXT, false)
         set(value) = prefs.edit().putBoolean(KEY_COMPANION_LARGE_TEXT, value).apply()
@@ -61,6 +65,10 @@ class DtvPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SEEN_ONBOARDING, false)
         set(value) = prefs.edit().putBoolean(KEY_SEEN_ONBOARDING, value).apply()
 
+    var skippedUpdateVersion: String
+        get() = prefs.getString(KEY_SKIPPED_UPDATE_VER, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SKIPPED_UPDATE_VER, value).apply()
+
     var lastChannel: ChannelTab
         get() {
             val saved = prefs.getString(KEY_LAST_CHANNEL, ChannelTab.RECOMMEND.name)
@@ -71,6 +79,7 @@ class DtvPrefs(context: Context) {
     companion object {
         private const val KEY_AMBIENT_GLOW = "ambient_glow"
         private const val KEY_SPLIT_COMPANION = "split_companion"
+        private const val KEY_AUTO_PORTRAIT_COMPANION = "auto_portrait_companion"
         private const val KEY_COMPANION_LARGE_TEXT = "companion_large_text"
         private const val KEY_AUDIO_SOFT_FADE = "audio_soft_fade"
         private const val KEY_VIDEO_ASPECT_MODE = "video_aspect_mode"
@@ -79,6 +88,7 @@ class DtvPrefs(context: Context) {
         private const val KEY_PLAYBACK_SPEED = "playback_speed"
         private const val KEY_CLEAR_SCREEN = "clear_screen"
         private const val KEY_SEEN_ONBOARDING = "seen_onboarding"
+        private const val KEY_SKIPPED_UPDATE_VER = "skipped_update_ver"
         private const val KEY_LAST_CHANNEL = "last_channel"
 
         val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)

@@ -11,23 +11,26 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import coil.imageLoader
 import coil.load
 import coil.request.ImageRequest
@@ -35,7 +38,6 @@ import com.douyintv.BuildConfig
 import com.douyintv.DtvApp
 import com.douyintv.R
 import com.douyintv.api.DouyinApi
-import com.douyintv.api.DouyinQrLoginApi
 import com.douyintv.data.AppUpdater
 import com.douyintv.api.DouyinApiCore
 import com.douyintv.api.DouyinWebEngine
@@ -52,6 +54,7 @@ import com.douyintv.player.EndAction
 import com.douyintv.player.FeedKeyRouter
 import com.douyintv.player.KeyAction
 import com.douyintv.player.PlaybackPolicy
+import com.douyintv.player.PlayerPool
 import com.douyintv.player.UiLayer
 import com.douyintv.player.VideoPreloadCache
 import kotlinx.coroutines.Job
@@ -66,7 +69,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var webEngine: DouyinWebEngine
-    private lateinit var player: ExoPlayer
+    private lateinit var playerPool: PlayerPool
+    private val player: ExoPlayer get() = playerPool.activePlayer
     private lateinit var navAdapter: NavDrawerAdapter
     private lateinit var commentAdapter: CommentAdapter
 
@@ -97,8 +101,19 @@ class MainActivity : AppCompatActivity() {
     private var deferredSideJob: Job? = null
     private var pendingReleaseInfo: AppUpdater.ReleaseInfo? = null
     private var isUpdatingApp: Boolean = false
+    private var lastUpdateCheckMs: Long = 0L
+    private var commentAwemeId: String = ""
+    private var commentCursor: Long = 0L
+    private var commentHasMore: Boolean = false
+    private var isLoadingMoreComments: Boolean = false
     private var webCursorX: Float = 640f
     private var webCursorY: Float = 360f
+
+    private val deferredPreloadRunnable = Runnable {
+        if (currentIndex in feedItems.indices) {
+            preloadNextItem(currentIndex)
+        }
+    }
 
     private val commitSeekRunnable = Runnable {
         commitPendingSeek()
@@ -160,6 +175,7 @@ class MainActivity : AppCompatActivity() {
         setupActionRail()
         setupQuickMenu()
         setupQrLoginModal()
+        setupUpdateModal()
         applyVisualPreferences()
         syncFocusTraps()
         mainHandler.postDelayed({ checkForAppUpdate(silent = true) }, 5_000L)
@@ -190,6 +206,9 @@ class MainActivity : AppCompatActivity() {
             player.playWhenReady = true
         }
         mainHandler.post(progressTicker)
+        if (System.currentTimeMillis() - lastUpdateCheckMs >= UPDATE_CHECK_INTERVAL_MS) {
+            checkForAppUpdate(silent = true)
+        }
     }
 
     override fun onPause() {
@@ -198,7 +217,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(hideHudRunnable)
         mainHandler.removeCallbacks(imageAutoSlideRunnable)
         saveCurrentResumePosition()
-        player.playWhenReady = false
+        playerPool.pauseAll()
         updateKeepScreenOn(false)
         super.onPause()
     }
@@ -210,30 +229,32 @@ class MainActivity : AppCompatActivity() {
         VideoPreloadCache.cancelActivePreload()
         mainHandler.removeCallbacksAndMessages(null)
         DouyinApiCore.detachEngine(webEngine)
+        binding.webQrLogin.destroy()
         webEngine.destroy()
-        player.release()
+        playerPool.release()
         super.onDestroy()
     }
 
     @OptIn(UnstableApi::class)
     private fun setupPlayer() {
-        val dataSourceFactory = VideoPreloadCache.createCacheDataSourceFactory(this)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                6_000,   // minBufferMs
-                20_000,  // maxBufferMs
-                450,     // bufferForPlaybackMs (fast zapping startup)
-                900      // bufferForPlaybackAfterRebufferMs
-            )
-            .build()
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .setLoadControl(loadControl)
-            .build()
+        playerPool = PlayerPool(this)
         binding.playerView.player = player
         player.playbackParameters = PlaybackParameters(DtvApp.instance.prefs.playbackSpeed)
 
-        player.addListener(object : Player.Listener {
+        playerPool.attachListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val item = currentItem() ?: return
+                if (item.type != AwemeType.VIDEO || videoSize.width <= 0 || videoSize.height <= 0) return
+                val decodedLandscape = videoSize.width > videoSize.height
+                val prefs = DtvApp.instance.prefs
+                if (prefs.splitCompanionMode && !prefs.clearScreenMode && prefs.autoPortraitCompanion) {
+                    val wantCompanion = !decodedLandscape
+                    val currentlyVisible = binding.companionPanel.visibility == View.VISIBLE
+                    if (wantCompanion != currentlyVisible) {
+                        binding.companionPanel.visibility = if (wantCompanion) View.VISIBLE else View.GONE
+                    }
+                }
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updateKeepScreenOn(isPlaying)
                 if (isPlaying) {
@@ -288,6 +309,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onRenderedFirstFrame() {
                 fadeOutCoverPlaceholder()
+                mainHandler.removeCallbacks(deferredPreloadRunnable)
+                mainHandler.postDelayed(deferredPreloadRunnable, 350L)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -442,9 +465,20 @@ class MainActivity : AppCompatActivity() {
                 commentAdapter.updateReplies(pos, resp.comments)
             }
         }
-        binding.rvComments.layoutManager = LinearLayoutManager(this)
+        val lm = LinearLayoutManager(this)
+        binding.rvComments.layoutManager = lm
         binding.rvComments.itemAnimator = null
         binding.rvComments.adapter = commentAdapter
+        binding.rvComments.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0 || !commentHasMore || isLoadingMoreComments) return
+                val total = lm.itemCount
+                val lastVisible = lm.findLastVisibleItemPosition()
+                if (total > 0 && lastVisible >= total - 4) {
+                    loadMoreComments()
+                }
+            }
+        })
     }
 
     private fun setupActionRail() {
@@ -616,7 +650,7 @@ class MainActivity : AppCompatActivity() {
         binding.menuCheckUpdate.setOnClickListener {
             val pending = pendingReleaseInfo
             if (pending != null) {
-                startApkDownloadAndInstall(pending)
+                openUpdateModal(pending)
             } else {
                 checkForAppUpdate(silent = false)
             }
@@ -768,6 +802,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun playAt(index: Int, overrideResumePosMs: Long = -1L) {
         if (index !in feedItems.indices) return
+        VideoPreloadCache.cancelActivePreload()
+        mainHandler.removeCallbacks(deferredPreloadRunnable)
         saveCurrentResumePosition()
         mainHandler.removeCallbacks(commitSeekRunnable)
         mainHandler.removeCallbacks(imageAutoSlideRunnable)
@@ -798,8 +834,6 @@ class MainActivity : AppCompatActivity() {
             player.volume = 1.0f
             pendingAudioFadeIn = false
         }
-        preloadNextItem(index)
-
         webEngine.freezeBackgroundMedia()
 
         when (item.type) {
@@ -828,18 +862,41 @@ class MainActivity : AppCompatActivity() {
 
         val playUrl = item.video.primaryPlayUrl
         if (playUrl.isNotBlank()) {
-            player.setMediaItem(MediaItem.fromUri(playUrl))
-            player.prepare()
             val resumePos = if (overrideResumePosMs > 0L) {
                 overrideResumePosMs
             } else {
                 val saved = DtvApp.instance.historyStore.getResumePosition(item.awemeId)
                 PlaybackPolicy.computeResumePosition(item.video.durationMs, saved)
             }
-            if (resumePos > 0L) {
-                player.seekTo(resumePos)
+            val swapped = playerPool.trySwapToPrewarmed(
+                awemeId = item.awemeId,
+                speed = DtvApp.instance.prefs.playbackSpeed,
+                seekToMs = resumePos
+            )
+            if (swapped) {
+                binding.playerView.player = player
+                if (DtvApp.instance.prefs.audioSoftFadeEnabled) {
+                    player.volume = 0.08f
+                    pendingAudioFadeIn = false
+                    startAudioSoftFadeIn()
+                } else {
+                    player.volume = 1.0f
+                }
+                player.playWhenReady = true
+                if (player.playbackState == Player.STATE_READY) {
+                    binding.progressLoading.visibility = View.GONE
+                    fadeOutCoverPlaceholder()
+                    mainHandler.removeCallbacks(deferredPreloadRunnable)
+                    mainHandler.postDelayed(deferredPreloadRunnable, 350L)
+                }
+            } else {
+                player.setMediaItem(MediaItem.fromUri(playUrl))
+                player.prepare()
+                if (resumePos > 0L) {
+                    player.seekTo(resumePos)
+                }
+                player.playWhenReady = true
             }
-            player.playWhenReady = true
         }
     }
 
@@ -1060,7 +1117,9 @@ class MainActivity : AppCompatActivity() {
             imageLoader.enqueue(req)
         }
         if (nextItem.type == AwemeType.VIDEO) {
-            VideoPreloadCache.preloadNext(this, nextItem.video.primaryPlayUrl)
+            val nextUrl = nextItem.video.primaryPlayUrl
+            VideoPreloadCache.preloadNext(this, nextUrl)
+            playerPool.prewarmNext(nextItem.awemeId, nextUrl)
         }
     }
 
@@ -1233,6 +1292,7 @@ class MainActivity : AppCompatActivity() {
         TvFocusEffects.setFocusBlocked(binding.commentDrawer, activeLayer != UiLayer.COMMENT_DRAWER)
         TvFocusEffects.setFocusBlocked(binding.quickMenuOverlay, activeLayer != UiLayer.QUICK_MENU)
         TvFocusEffects.setFocusBlocked(binding.qrLoginOverlay, activeLayer != UiLayer.QR_LOGIN)
+        TvFocusEffects.setFocusBlocked(binding.updateOverlay, activeLayer != UiLayer.UPDATE_DIALOG)
 
         if (activeLayer == UiLayer.FEED || activeLayer == UiLayer.SCRUB_BAR) {
             currentFocus?.clearFocus()
@@ -1278,8 +1338,17 @@ class MainActivity : AppCompatActivity() {
         binding.tvCommentEmpty.text = "正在加载评论..."
         commentAdapter.submitList(emptyList())
 
+        commentAwemeId = item.awemeId
+        commentCursor = 0L
+        commentHasMore = false
+        isLoadingMoreComments = true
+
         lifecycleScope.launch {
-            val resp = DouyinApi.fetchComments(item.awemeId)
+            val resp = DouyinApi.fetchComments(item.awemeId, cursor = 0L)
+            isLoadingMoreComments = false
+            if (commentAwemeId != item.awemeId) return@launch
+            commentCursor = resp.cursor
+            commentHasMore = resp.hasMore
             commentAdapter.submitList(resp.comments)
             if (resp.comments.isEmpty()) {
                 binding.tvCommentEmpty.visibility = View.VISIBLE
@@ -1288,6 +1357,20 @@ class MainActivity : AppCompatActivity() {
                 binding.tvCommentEmpty.visibility = View.GONE
                 TvFocusEffects.focusRecyclerPosition(binding.rvComments, 0)
             }
+        }
+    }
+
+    private fun loadMoreComments() {
+        val awemeId = commentAwemeId
+        if (awemeId.isBlank() || !commentHasMore || isLoadingMoreComments) return
+        isLoadingMoreComments = true
+        lifecycleScope.launch {
+            val resp = DouyinApi.fetchComments(awemeId, cursor = commentCursor)
+            isLoadingMoreComments = false
+            if (commentAwemeId != awemeId) return@launch
+            commentCursor = resp.cursor
+            commentHasMore = resp.hasMore
+            commentAdapter.appendComments(resp.comments)
         }
     }
 
@@ -1326,8 +1409,12 @@ class MainActivity : AppCompatActivity() {
             UiLayer.QUICK_MENU -> binding.quickMenuOverlay.visibility = View.GONE
             UiLayer.QR_LOGIN -> {
                 qrLoginJob?.cancel()
-                DouyinApiCore.closeDomLoginModal()
+                binding.webQrLogin.stopLoading()
+                binding.webQrLogin.loadUrl("about:blank")
                 binding.qrLoginOverlay.visibility = View.GONE
+            }
+            UiLayer.UPDATE_DIALOG -> {
+                binding.updateOverlay.visibility = View.GONE
             }
             UiLayer.WEB_FALLBACK -> {
                 webEngine.setFallbackMode(false)
@@ -1487,16 +1574,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun setupQrLoginModal() {
         listOf(binding.btnQrRefresh, binding.btnQrWebFallback)
             .forEach { TvFocusEffects.attachButtonFocus(it, scale = 1.04f) }
+
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(binding.webQrLogin, true)
+        binding.webQrLogin.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            userAgentString = DouyinApiCore.DESKTOP_USER_AGENT
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        binding.webQrLogin.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val focusQrJs = """
+                    (function() {
+                        function centerLogin() {
+                            var modal = document.querySelector('#login-pannel, [class*="web-login"], [class*="login-guide"], [class*="dy-account"]');
+                            if (modal) {
+                                modal.scrollIntoView({ block: 'center', inline: 'center' });
+                                return true;
+                            }
+                            var btn = document.querySelector('[data-e2e="login-button"]');
+                            if (btn) btn.click();
+                            return false;
+                        }
+                        centerLogin();
+                        setTimeout(centerLogin, 900);
+                        setTimeout(centerLogin, 2200);
+                    })();
+                """.trimIndent()
+                view?.evaluateJavascript(focusQrJs, null)
+                binding.tvQrLoginStatus.text = "请打开手机抖音扫一扫下方二维码（扫码确认后自动登录）"
+            }
+        }
 
         binding.btnQrRefresh.setOnClickListener {
             startQrLoginPolling()
         }
         binding.btnQrWebFallback.setOnClickListener {
             closeOverlay()
-            enterWebFallback("https://www.douyin.com/")
+            enterWebFallback("https://www.douyin.com/user/self")
             Toast.makeText(this, "已开启网页虚拟光标：方向键移动圆点，确认键点击", Toast.LENGTH_LONG).show()
         }
     }
@@ -1512,38 +1636,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun startQrLoginPolling() {
         qrLoginJob?.cancel()
-        binding.tvQrLoginStatus.text = "正在获取抖音官方登录二维码..."
-        binding.ivQrLoginCode.setImageDrawable(null)
-        qrLoginJob = lifecycleScope.launch {
-            val session = DouyinQrLoginApi.requestQrCode()
-            if (session == null) {
-                binding.tvQrLoginStatus.text = "获取二维码失败，可点“刷新二维码”或“网页光标兜底”"
-                return@launch
-            }
-            binding.ivQrLoginCode.setImageBitmap(session.bitmap)
-            binding.tvQrLoginStatus.text = "请打开手机抖音扫一扫登录"
+        binding.tvQrLoginStatus.text = "正在加载抖音官方扫码页..."
+        binding.webQrLogin.onResume()
+        binding.webQrLogin.loadUrl("https://www.douyin.com/user/self")
 
+        qrLoginJob = lifecycleScope.launch {
             while (isActive && activeLayer == UiLayer.QR_LOGIN) {
-                delay(2_000L)
-                when (DouyinQrLoginApi.pollStatus(session)) {
-                    DouyinQrLoginApi.PollResult.Waiting -> Unit
-                    DouyinQrLoginApi.PollResult.Scanned -> {
-                        binding.tvQrLoginStatus.text = "已扫码，请在手机上点击确认登录"
-                    }
-                    DouyinQrLoginApi.PollResult.Expired -> {
-                        binding.tvQrLoginStatus.text = "二维码已过期，请按确认键刷新"
-                        break
-                    }
-                    is DouyinQrLoginApi.PollResult.Confirmed -> {
-                        binding.tvQrLoginStatus.text = "登录成功，正在同步账号状态..."
-                        webEngine.reloadForSession()
-                        webEngine.checkLoginCookie()
-                        Toast.makeText(this@MainActivity, "抖音扫码登录成功", Toast.LENGTH_LONG).show()
-                        closeOverlay()
-                        loadChannel(currentTab)
-                        break
-                    }
-                    is DouyinQrLoginApi.PollResult.Error -> Unit
+                delay(1_500L)
+                if (DouyinApi.isLoggedIn()) {
+                    CookieManager.getInstance().flush()
+                    binding.tvQrLoginStatus.text = "登录成功，正在同步推荐与关注..."
+                    binding.webQrLogin.stopLoading()
+                    binding.webQrLogin.loadUrl("about:blank")
+                    webEngine.reloadForSession()
+                    navAdapter.updateEntries(currentTab, true)
+                    delay(400L)
+                    closeOverlay()
+                    loadChannel(currentTab)
+                    Toast.makeText(this@MainActivity, "抖音扫码登录成功", Toast.LENGTH_SHORT).show()
+                    break
                 }
             }
         }
@@ -1588,8 +1699,53 @@ class MainActivity : AppCompatActivity() {
         binding.ivWebCursor.y = webCursorY - binding.ivWebCursor.height / 2f
     }
 
+    private fun setupUpdateModal() {
+        listOf(binding.btnUpdateNow, binding.btnUpdateLater, binding.btnUpdateSkip)
+            .forEach { TvFocusEffects.attachButtonFocus(it, scale = 1.04f) }
+
+        binding.btnUpdateNow.setOnClickListener {
+            val rel = pendingReleaseInfo ?: return@setOnClickListener
+            startApkDownloadAndInstall(rel)
+        }
+        binding.btnUpdateLater.setOnClickListener {
+            closeOverlay()
+        }
+        binding.btnUpdateSkip.setOnClickListener {
+            val rel = pendingReleaseInfo
+            if (rel != null) {
+                DtvApp.instance.prefs.skippedUpdateVersion = rel.versionName
+                Toast.makeText(this, "已跳过 ${rel.tagName} 自动提醒", Toast.LENGTH_SHORT).show()
+            }
+            closeOverlay()
+        }
+    }
+
+    private fun openUpdateModal(release: AppUpdater.ReleaseInfo) {
+        if (isFinishing || isDestroyed) return
+        if (activeLayer != UiLayer.FEED && activeLayer != UiLayer.QUICK_MENU && activeLayer != UiLayer.UPDATE_DIALOG) {
+            return
+        }
+        if (activeLayer == UiLayer.QUICK_MENU) {
+            binding.quickMenuOverlay.visibility = View.GONE
+        }
+        mainHandler.removeCallbacks(hideHudRunnable)
+        activeLayer = UiLayer.UPDATE_DIALOG
+        binding.tvUpdateTitle.text = "发现新版本 ${release.tagName}"
+        binding.tvUpdateVersions.text = "当前版本 v${BuildConfig.VERSION_NAME}  ->  最新版本 ${release.tagName}"
+        binding.tvUpdateNotes.text = release.releaseNotes.ifBlank { "包含性能优化与问题修复，建议立即升级。" }
+        if (!isUpdatingApp) {
+            binding.updateProgressContainer.visibility = View.GONE
+            binding.pbUpdateDownload.progress = 0
+            binding.btnUpdateNow.text = "立即更新"
+        }
+        binding.updateOverlay.visibility = View.VISIBLE
+        syncFocusTraps()
+        binding.btnUpdateNow.requestFocus()
+    }
+
     private fun checkForAppUpdate(silent: Boolean) {
         if (isUpdatingApp) return
+        lastUpdateCheckMs = System.currentTimeMillis()
         if (!silent) {
             binding.tvValCheckUpdate.text = "检查中..."
         }
@@ -1598,11 +1754,11 @@ class MainActivity : AppCompatActivity() {
             if (latest != null) {
                 pendingReleaseInfo = latest
                 binding.tvValCheckUpdate.text = "更新 ${latest.tagName}"
-                if (silent) {
-                    showUpdateDialog(latest)
-                } else {
-                    startApkDownloadAndInstall(latest)
+                val skipped = DtvApp.instance.prefs.skippedUpdateVersion
+                if (silent && skipped == latest.versionName) {
+                    return@launch
                 }
+                openUpdateModal(latest)
             } else {
                 if (!silent) {
                     binding.tvValCheckUpdate.text = "已最新"
@@ -1615,20 +1771,31 @@ class MainActivity : AppCompatActivity() {
     private fun startApkDownloadAndInstall(release: AppUpdater.ReleaseInfo) {
         if (isUpdatingApp) return
         isUpdatingApp = true
-        Toast.makeText(this, "开始下载 ${release.tagName} 安装包...", Toast.LENGTH_SHORT).show()
+        binding.updateProgressContainer.visibility = View.VISIBLE
+        binding.pbUpdateDownload.progress = 0
+        binding.tvUpdateProgressLabel.text = "正在并发测速选择最快下载节点..."
+        binding.btnUpdateNow.text = "下载中..."
+        binding.tvValCheckUpdate.text = "下载 0%"
+
         lifecycleScope.launch {
             val apk = AppUpdater.downloadApk(this@MainActivity, release.apkDownloadUrl) { pct ->
                 runOnUiThread {
+                    binding.pbUpdateDownload.progress = pct
+                    binding.tvUpdateProgressLabel.text = "正在下载 ${release.tagName}（$pct%）"
                     binding.tvValCheckUpdate.text = "下载 $pct%"
                 }
             }
             isUpdatingApp = false
             if (apk != null) {
+                binding.pbUpdateDownload.progress = 100
                 if (AppUpdater.needsInstallPermission(this@MainActivity)) {
+                    binding.tvUpdateProgressLabel.text = "下载完成，请先允许“安装未知应用”后再次点击立即更新"
+                    binding.btnUpdateNow.text = "继续安装"
                     binding.tvValCheckUpdate.text = "待授权"
-                    Toast.makeText(this@MainActivity, "请先开启“允许安装未知应用”，开启后再次点击即可安装", Toast.LENGTH_LONG).show()
                     AppUpdater.openInstallPermissionSettings(this@MainActivity)
                 } else {
+                    binding.tvUpdateProgressLabel.text = "下载完成，正在拉起系统安装器..."
+                    binding.btnUpdateNow.text = "重新安装"
                     binding.tvValCheckUpdate.text = "安装中"
                     val launched = AppUpdater.installApk(this@MainActivity, apk)
                     if (!launched) {
@@ -1636,28 +1803,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } else {
+                binding.tvUpdateProgressLabel.text = "下载失败，请检查网络后点击重试"
+                binding.btnUpdateNow.text = "重试下载"
                 binding.tvValCheckUpdate.text = "重试 ${release.tagName}"
-                Toast.makeText(this@MainActivity, "安装包下载失败，请稍后重试", Toast.LENGTH_LONG).show()
             }
         }
-    }
-
-    private fun showUpdateDialog(release: AppUpdater.ReleaseInfo) {
-        if (isFinishing || isDestroyed) return
-        val notes = release.releaseNotes.ifBlank { "包含性能优化与问题修复，建议立即升级。" }
-        AlertDialog.Builder(this)
-            .setTitle("发现新版本 ${release.tagName}")
-            .setMessage("当前版本：v${BuildConfig.VERSION_NAME}\n最新版本：${release.tagName}\n\n$notes")
-            .setPositiveButton("立即更新") { _, _ ->
-                startApkDownloadAndInstall(release)
-            }
-            .setNegativeButton("稍后再说", null)
-            .show()
     }
 
     companion object {
         private const val HUD_AUTO_HIDE_DELAY_MS = 4_000L
         private const val MAX_LIVE_RECONNECT = 3
         private const val AUDIO_FADE_IN_MS = 220L
+        private const val UPDATE_CHECK_INTERVAL_MS = 15L * 60L * 1000L
     }
 }

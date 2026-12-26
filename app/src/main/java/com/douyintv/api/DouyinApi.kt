@@ -39,6 +39,9 @@ object DouyinApi {
     suspend fun searchVideos(keyword: String, offset: Int = 0): SearchResponse =
         DouyinSearchApi.searchVideos(keyword, offset)
 
+    suspend fun fetchHotSearchList(limit: Int = 12): List<String> =
+        DouyinSearchApi.fetchHotSearchList(limit)
+
     suspend fun searchUsers(keyword: String, offset: Int = 0): SearchResponse =
         DouyinSearchApi.searchUsers(keyword, offset)
 

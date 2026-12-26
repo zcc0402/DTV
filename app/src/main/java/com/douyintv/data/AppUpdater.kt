@@ -6,17 +6,25 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * In-app OTA updater backed by GitHub Releases (zcc0402/DTV),
- * with automatic domestic mirror fallback for both version checks and APK downloads on Xiaomi TV.
+ * BTV-grade in-app OTA updater backed by GitHub Releases (zcc0402/DTV):
+ * - Races direct GitHub + domestic mirrors concurrently so checks never block 10s on a dead route.
+ * - Probes fastest mirror concurrently before downloading the APK.
+ * - Exposes unknown-source permission helper for Android 8+ / Xiaomi HyperOS TV.
  */
 object AppUpdater {
 
@@ -34,7 +42,16 @@ object AppUpdater {
         val apkDownloadUrl: String
     )
 
-    private val client: OkHttpClient by lazy {
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val downloadClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -60,26 +77,11 @@ object AppUpdater {
         return clean.split(".").map { it.toIntOrNull() ?: 0 }
     }
 
+    /**
+     * Concurrently races direct GitHub API and domestic mirrors; returns the first valid JSON.
+     */
     suspend fun checkLatestRelease(currentVersion: String): ReleaseInfo? = withContext(Dispatchers.IO) {
-        var body: String? = null
-        for (prefix in MIRROR_PREFIXES) {
-            val targetUrl = if (prefix.isEmpty()) RELEASES_API else "$prefix$RELEASES_API"
-            val req = Request.Builder()
-                .url(targetUrl)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "DTV-AndroidTV/$currentVersion")
-                .build()
-            val candidate = runCatching {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) null else resp.body?.string()
-                }
-            }.getOrNull()
-            if (!candidate.isNullOrBlank() && candidate.trimStart().startsWith("{")) {
-                body = candidate
-                break
-            }
-        }
-        val jsonBody = body ?: return@withContext null
+        val jsonBody = raceFirstJson(currentVersion) ?: return@withContext null
 
         val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return@withContext null
         val tag = root.optString("tag_name").trim()
@@ -108,11 +110,43 @@ object AppUpdater {
         ReleaseInfo(
             tagName = tag,
             versionName = cleanVer,
-            releaseNotes = root.optString("body").trim().take(260),
+            releaseNotes = root.optString("body").trim().take(480),
             apkDownloadUrl = apkUrl
         )
     }
 
+    private suspend fun raceFirstJson(currentVersion: String): String? = coroutineScope {
+        val winner = CompletableDeferred<String?>()
+        val remaining = AtomicInteger(MIRROR_PREFIXES.size)
+        val jobs = MIRROR_PREFIXES.map { prefix ->
+            launch(Dispatchers.IO) {
+                val targetUrl = if (prefix.isEmpty()) RELEASES_API else "$prefix$RELEASES_API"
+                val candidate = runCatching {
+                    val req = Request.Builder()
+                        .url(targetUrl)
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "DTV-AndroidTV/$currentVersion")
+                        .build()
+                    probeClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) null else resp.body?.string()
+                    }
+                }.getOrNull()
+                if (!candidate.isNullOrBlank() && candidate.trimStart().startsWith("{")) {
+                    winner.complete(candidate)
+                } else if (remaining.decrementAndGet() == 0) {
+                    winner.complete(null)
+                }
+            }
+        }
+        val result = winner.await()
+        jobs.forEach { it.cancel() }
+        result
+    }
+
+    /**
+     * Concurrently probes all mirror URLs (via HEAD/Range) to rank fastest reachable mirror first,
+     * then streams the APK with real-time progress callbacks.
+     */
     suspend fun downloadApk(
         context: Context,
         downloadUrl: String,
@@ -121,20 +155,20 @@ object AppUpdater {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val outFile = File(dir, "DTV-update.apk")
 
-        for (prefix in MIRROR_PREFIXES) {
-            val targetUrl = if (prefix.isEmpty()) downloadUrl else "$prefix$downloadUrl"
+        val rankedUrls = rankDownloadMirrors(downloadUrl)
+        for (targetUrl in rankedUrls) {
             val ok = runCatching {
                 val req = Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "DTV-AndroidTV")
                     .build()
-                client.newCall(req).execute().use { resp ->
+                downloadClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use false
                     val body = resp.body ?: return@use false
                     val total = body.contentLength()
                     body.byteStream().use { input ->
                         outFile.outputStream().use { output ->
-                            val buf = ByteArray(16 * 1024)
+                            val buf = ByteArray(32 * 1024)
                             var downloaded = 0L
                             var lastPct = -1
                             while (true) {
@@ -158,6 +192,28 @@ object AppUpdater {
             if (ok) return@withContext outFile
         }
         null
+    }
+
+    private suspend fun rankDownloadMirrors(downloadUrl: String): List<String> = coroutineScope {
+        val candidates = MIRROR_PREFIXES.map { prefix ->
+            if (prefix.isEmpty()) downloadUrl else "$prefix$downloadUrl"
+        }
+        val probed = candidates.map { url ->
+            async(Dispatchers.IO) {
+                val start = System.currentTimeMillis()
+                val ok = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .head()
+                        .header("User-Agent", "DTV-AndroidTV")
+                        .build()
+                    probeClient.newCall(req).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+                val latency = if (ok) System.currentTimeMillis() - start else Long.MAX_VALUE
+                url to latency
+            }
+        }.awaitAll()
+        probed.sortedBy { it.second }.map { it.first }
     }
 
     fun needsInstallPermission(context: Context): Boolean {
