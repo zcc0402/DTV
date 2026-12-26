@@ -21,17 +21,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Unpack uploaded source zip if present
+      - name: Unpack uploaded source bundle (b64.txt or zip) if present
         run: |
           set -euo pipefail
+          B64_FILE="$(ls -1 DTV-v*-source.b64.txt 2>/dev/null | sort -V | tail -n 1 || true)"
           ZIP_FILE="$(ls -1 DTV-v*-source.zip 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$ZIP_FILE" ]; then
+          WORK_ZIP=""
+          TAG=""
+          if [ -n "$B64_FILE" ]; then
+            TAG="$(basename "$B64_FILE" .b64.txt | sed 's/^DTV-//; s/-.*$//')"
+            WORK_ZIP="/tmp/dtv_decoded.zip"
+            base64 -d "$B64_FILE" > "$WORK_ZIP"
+            rm -f "$B64_FILE"
+          elif [ -n "$ZIP_FILE" ]; then
             TAG="$(basename "$ZIP_FILE" .zip | sed 's/^DTV-//; s/-.*$//')"
+            WORK_ZIP="$ZIP_FILE"
+          fi
+          if [ -n "$WORK_ZIP" ]; then
             echo "UNPACK_TAG=$TAG" >> "$GITHUB_ENV"
             mkdir -p /tmp/dtv_unpack
-            unzip -qo "$ZIP_FILE" -d /tmp/dtv_unpack
+            unzip -qo "$WORK_ZIP" -d /tmp/dtv_unpack
             rsync -a --exclude='.git/' --exclude='.github/' /tmp/dtv_unpack/DTV/ ./
-            rm -f "$ZIP_FILE"
+            rm -f "$ZIP_FILE" /tmp/dtv_decoded.zip
             chmod +x gradlew precheck.py sync_dtv.sh
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
