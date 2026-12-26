@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvNavLabel"
+    android:layout_width="match_parent"
+    android:layout_height="44dp"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/bg_focus_pill"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:paddingHorizontal="16dp"
+    android:textColor="@color/color_pill_text"
+    android:textSize="15sp" />

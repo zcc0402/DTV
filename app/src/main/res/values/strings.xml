@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DTV</string>
+    <string name="engine_loading">正在连接抖音引擎...</string>
+    <string name="engine_ready">引擎就绪</string>
+    <string name="feed_loading">正在加载内容...</string>
+    <string name="feed_empty">暂未获取到内容，可按左键切换频道或开启网页遥控模式</string>
+    <string name="press_back_again">再按一次返回键退出 DTV</string>
+    <string name="hint_remote_keys">上下切视频 · 长按OK点赞 · 长按左右加速快进 · 菜单键设置</string>
+    <string name="hint_image_keys">左右翻图 · 长按OK点赞 · 上下切下一条 · 菜单键设置</string>
+    <string name="hint_live_keys">上下切直播间 · 右键操作 · 菜单键切清晰度或网页直播间</string>
+    <string name="web_fallback_banner">网页遥控模式 · 方向键导航 · 确定键暂停/点击 · 返回键切回原生</string>
+</resources>

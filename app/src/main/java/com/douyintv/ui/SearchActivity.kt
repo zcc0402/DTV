@@ -1,0 +1,161 @@
+package com.douyintv.ui
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.inputmethod.EditorInfo
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
+import com.douyintv.api.DouyinApi
+import com.douyintv.data.DouyinLinkParser
+import com.douyintv.data.LanSearchServer
+import com.douyintv.data.SessionFeedBridge
+import com.douyintv.databinding.ActivitySearchBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class SearchActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivitySearchBinding
+    private var lanServer: LanSearchServer? = null
+    private var showingUsers: Boolean = false
+
+    private val videoAdapter: MediaCardAdapter by lazy { MediaCardAdapter { index, _ ->
+        val items = videoAdapter.currentItems()
+        if (items.isNotEmpty()) {
+            val query = binding.etSearchQuery.text?.toString().orEmpty()
+            SessionFeedBridge.setPending("搜索：$query", items, index)
+            finish()
+        }
+    } }
+
+    private val userAdapter = AuthorCardAdapter { author ->
+        val intent = Intent(this, AuthorActivity::class.java).apply {
+            putExtra(AuthorActivity.EXTRA_SEC_UID, author.secUid)
+            putExtra(AuthorActivity.EXTRA_UID, author.uid)
+            putExtra(AuthorActivity.EXTRA_NICKNAME, author.nickname)
+        }
+        startActivity(intent)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySearchBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        binding.rvSearchResults.layoutManager = GridLayoutManager(this, 3)
+        binding.rvSearchResults.itemAnimator = null
+        binding.rvSearchResults.adapter = videoAdapter
+        listOf(binding.btnDoSearch, binding.tabVideos, binding.tabUsers).forEach { TvFocusEffects.attachButtonFocus(it) }
+        updateTabSelection()
+
+        binding.btnDoSearch.setOnClickListener { runSearch() }
+        binding.etSearchQuery.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                runSearch()
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.tabVideos.setOnClickListener {
+            showingUsers = false
+            updateTabSelection()
+            binding.rvSearchResults.adapter = videoAdapter
+            if (!binding.etSearchQuery.text.isNullOrBlank()) runSearch()
+        }
+
+        binding.tabUsers.setOnClickListener {
+            showingUsers = true
+            updateTabSelection()
+            binding.rvSearchResults.adapter = userAdapter
+            if (!binding.etSearchQuery.text.isNullOrBlank()) runSearch()
+        }
+
+        startLanQrServer()
+        binding.btnDoSearch.requestFocus()
+    }
+
+    private fun startLanQrServer() {
+        lanServer = LanSearchServer(
+            onKeywordReceived = { keyword ->
+                runOnUiThread {
+                    binding.etSearchQuery.setText(keyword)
+                    runSearch()
+                }
+            },
+            onLinkPushed = { url ->
+                runOnUiThread {
+                    openPushedLink(url)
+                }
+            }
+        )
+        lifecycleScope.launch {
+            val url = withContext(Dispatchers.IO) { lanServer?.start() }
+            if (!url.isNullOrBlank()) {
+                binding.tvLanUrl.text = url
+                val bmp = withContext(Dispatchers.Default) { LanSearchServer.generateQrBitmap(url) }
+                if (bmp != null) {
+                    binding.ivLanQr.setImageBitmap(bmp)
+                }
+            } else {
+                binding.tvLanUrl.text = "未检测到局域网 IP"
+            }
+        }
+    }
+
+    private fun openPushedLink(url: String) {
+        Toast.makeText(this, "收到手机推送链接，正在打开播放...", Toast.LENGTH_SHORT).show()
+        SessionFeedBridge.setPendingUrl(url)
+        finish()
+    }
+
+    private fun updateTabSelection() {
+        binding.tabVideos.isSelected = !showingUsers
+        binding.tabUsers.isSelected = showingUsers
+    }
+
+    private fun runSearch() {
+        val keyword = binding.etSearchQuery.text?.toString()?.trim().orEmpty()
+        if (keyword.isBlank()) return
+        val extractedUrl = DouyinLinkParser.extractDouyinUrl(keyword)
+        if (extractedUrl != null) {
+            openPushedLink(extractedUrl)
+            return
+        }
+        binding.tvSearchStatus.text = "正在搜索「$keyword」..."
+
+        lifecycleScope.launch {
+            val result = if (showingUsers) {
+                DouyinApi.searchUsers(keyword)
+            } else {
+                DouyinApi.searchVideos(keyword)
+            }
+
+            if (showingUsers) {
+                userAdapter.submitList(result.users)
+                binding.tvSearchStatus.text = if (result.users.isEmpty()) {
+                    "未找到相关博主，可先扫码登录提升搜索成功率"
+                } else {
+                    "找到 ${result.users.size} 位博主"
+                }
+            } else {
+                videoAdapter.submitList(result.videos)
+                binding.tvSearchStatus.text = if (result.videos.isEmpty()) {
+                    "未找到相关作品，可先扫码登录提升搜索成功率"
+                } else {
+                    "找到 ${result.videos.size} 条作品，按确认键直接播放"
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        lanServer?.stop()
+        lanServer = null
+        super.onDestroy()
+    }
+}
