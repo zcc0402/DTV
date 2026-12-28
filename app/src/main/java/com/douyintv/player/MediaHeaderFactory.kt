@@ -11,9 +11,11 @@ import java.util.concurrent.TimeUnit
 
 object MediaHeaderFactory {
 
+    private val sharedPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(sharedPool)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
@@ -28,8 +30,37 @@ object MediaHeaderFactory {
             .build()
     }
 
+    private val liveOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(sharedPool)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val cookie = DouyinApiCore.currentCookie("https://live.douyin.com")
+                val reqBuilder = chain.request().newBuilder()
+                    .header("User-Agent", DouyinApiCore.DESKTOP_USER_AGENT)
+                    .header("Referer", "https://live.douyin.com/")
+                    .header("Origin", "https://live.douyin.com")
+                    .header("Cache-Control", "no-cache, no-store")
+                    .header("Pragma", "no-cache")
+                if (cookie.isNotBlank()) {
+                    reqBuilder.header("Cookie", cookie)
+                }
+                chain.proceed(reqBuilder.build())
+            }
+            .build()
+    }
+
     @OptIn(UnstableApi::class)
     fun createDataSourceFactory(): DataSource.Factory {
         return OkHttpDataSource.Factory(okHttpClient)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun createLiveDataSourceFactory(): DataSource.Factory {
+        return OkHttpDataSource.Factory(liveOkHttpClient)
     }
 }

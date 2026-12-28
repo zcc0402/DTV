@@ -10,16 +10,16 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Domain API for short-video, collection (mix), image-text post, and live feeds.
- * Tracks incrementing refresh_index across pagination calls so Douyin's recommend/channel
- * feeds return fresh batches instead of repeating page 1.
+ * Monotonically increments refresh_index across both refreshes and pagination so clicking
+ * Recommend/Refresh always fetches a genuinely fresh batch from Douyin instead of repeating page 1.
  */
 object DouyinFeedApi {
 
     private val discoveredLivePool = CopyOnWriteArrayList<AwemeItem>()
-    private val refreshIndexCounter = AtomicInteger(1)
+    private val refreshIndexCounter = AtomicInteger(0)
 
     fun resetPagination() {
-        refreshIndexCounter.set(1)
+        refreshIndexCounter.set(0)
     }
 
     fun recordDiscoveredLiveRooms(items: List<AwemeItem>) {
@@ -35,18 +35,23 @@ object DouyinFeedApi {
         }
     }
 
-    suspend fun fetchFeed(tab: ChannelTab, cursor: Long = 0L, count: Int = 12): FeedResponse {
-        val pageIdx = if (cursor == 0L) {
-            refreshIndexCounter.set(1)
-            1
-        } else {
-            refreshIndexCounter.incrementAndGet()
+    suspend fun fetchFeed(
+        tab: ChannelTab,
+        cursor: Long = 0L,
+        count: Int = 12,
+        isRefresh: Boolean = false
+    ): FeedResponse {
+        val pageIdx = refreshIndexCounter.incrementAndGet()
+        val pullType = when {
+            isRefresh -> 2
+            cursor > 0L -> 1
+            else -> 0
         }
         val resp = when (tab) {
-            ChannelTab.RECOMMEND -> fetchRecommend(count, pageIdx)
-            ChannelTab.FOLLOWING -> fetchFollowing(cursor, count)
+            ChannelTab.RECOMMEND -> fetchRecommend(count, pageIdx, pullType)
+            ChannelTab.FOLLOWING -> fetchFollowing(cursor, count, pullType)
             ChannelTab.LIVE -> fetchLiveFeed(count)
-            else -> fetchChannel(tab.tagId, count, pageIdx)
+            else -> fetchChannel(tab.tagId, count, pageIdx, pullType)
         }
         if (tab != ChannelTab.LIVE) {
             recordDiscoveredLiveRooms(resp.items)
@@ -54,38 +59,53 @@ object DouyinFeedApi {
         return resp
     }
 
-    suspend fun fetchRecommend(count: Int = 12, refreshIndex: Int = 1): FeedResponse {
+    suspend fun fetchRecommend(
+        count: Int = 12,
+        refreshIndex: Int = 1,
+        pullType: Int = 0
+    ): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/tab/feed/",
             mapOf(
                 "count" to count.toString(),
                 "refresh_index" to refreshIndex.toString(),
+                "pull_type" to pullType.toString(),
                 "video_type_select" to "1"
             )
         ) ?: return FeedResponse(emptyList(), false)
         return DouyinJsonParser.parseFeedResponse(json)
     }
 
-    suspend fun fetchFollowing(cursor: Long = 0L, count: Int = 12): FeedResponse {
+    suspend fun fetchFollowing(
+        cursor: Long = 0L,
+        count: Int = 12,
+        pullType: Int = 1
+    ): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/follow/feed/",
             mapOf(
                 "cursor" to cursor.toString(),
                 "count" to count.toString(),
                 "level" to "1",
-                "pull_type" to "1"
+                "pull_type" to if (pullType == 0) "1" else pullType.toString()
             )
         ) ?: return FeedResponse(emptyList(), false)
         return DouyinJsonParser.parseFeedResponse(json)
     }
 
-    suspend fun fetchChannel(tagId: String, count: Int = 12, refreshIndex: Int = 1): FeedResponse {
+    suspend fun fetchChannel(
+        tagId: String,
+        count: Int = 12,
+        refreshIndex: Int = 1,
+        pullType: Int = 0
+    ): FeedResponse {
         val json = DouyinApiCore.get(
             "/aweme/v1/web/channel/feed/",
             mapOf(
                 "tag_id" to tagId,
                 "count" to count.toString(),
-                "refresh_index" to refreshIndex.toString()
+                "refresh_index" to refreshIndex.toString(),
+                "pull_type" to pullType.toString()
             )
         ) ?: return FeedResponse(emptyList(), false)
         return DouyinJsonParser.parseFeedResponse(json)

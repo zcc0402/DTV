@@ -40,7 +40,7 @@ sealed class KeyAction {
 /**
  * Pure unit-testable state machine routing Xiaomi TV remote D-pad keys
  * across Short Videos, Image-Text Posts (图文), Live Rooms (直播), Companion Panel, and UI drawers.
- * Supports long-press OK quick-like, long-press Left/Right stepped seeking, and CH+/CH- zapping.
+ * Supports long-press OK quick-like, right-edge drawer Left-to-close symmetry, and CH+/CH- zapping.
  */
 object FeedKeyRouter {
 
@@ -94,7 +94,10 @@ object FeedKeyRouter {
                 KeyEvent.KEYCODE_DPAD_LEFT -> KeyAction.CloseOverlay
                 else -> KeyAction.DelegateToSystem
             }
-            UiLayer.QUICK_MENU -> KeyAction.DelegateToSystem
+            UiLayer.QUICK_MENU -> when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> KeyAction.CloseOverlay
+                else -> KeyAction.DelegateToSystem
+            }
             UiLayer.QR_LOGIN -> KeyAction.DelegateToSystem
             UiLayer.UPDATE_DIALOG -> KeyAction.DelegateToSystem
             UiLayer.SCRUB_BAR -> when (keyCode) {

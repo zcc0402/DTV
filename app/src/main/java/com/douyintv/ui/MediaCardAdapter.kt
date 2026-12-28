@@ -12,7 +12,8 @@ import com.douyintv.model.AwemeType
 import com.douyintv.model.FormatUtils
 
 class MediaCardAdapter(
-    private val onItemClick: (Int, AwemeItem) -> Unit
+    private val onItemClick: (Int, AwemeItem) -> Unit,
+    private val onNearBottom: () -> Unit = {}
 ) : RecyclerView.Adapter<MediaCardAdapter.Holder>() {
 
     private val items = mutableListOf<AwemeItem>()
@@ -21,6 +22,17 @@ class MediaCardAdapter(
         items.clear()
         items.addAll(newItems)
         notifyDataSetChanged()
+    }
+
+    fun appendItems(moreItems: List<AwemeItem>): Int {
+        if (moreItems.isEmpty()) return 0
+        val existingIds = items.map { it.awemeId }.toHashSet()
+        val fresh = moreItems.filter { it.awemeId !in existingIds }
+        if (fresh.isEmpty()) return 0
+        val start = items.size
+        items.addAll(fresh)
+        notifyItemRangeInserted(start, fresh.size)
+        return fresh.size
     }
 
     fun currentItems(): List<AwemeItem> = items.toList()
@@ -32,13 +44,20 @@ class MediaCardAdapter(
             false
         )
         TvFocusEffects.attachCardFocus(binding.root)
+        TvFocusEffects.applyRoundedClip(binding.ivCardCover, 10f)
         return Holder(binding)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        if (items.size >= 6 && position >= items.size - 4) {
+            onNearBottom()
+        }
         val item = items[position]
         holder.bind(item)
-        holder.itemView.setOnClickListener { onItemClick(position, item) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos in items.indices) onItemClick(pos, items[pos])
+        }
     }
 
     override fun getItemCount(): Int = items.size
@@ -92,13 +111,17 @@ class AuthorCardAdapter(
             false
         )
         TvFocusEffects.attachCardFocus(binding.root)
+        TvFocusEffects.applyRoundedClip(binding.ivCardCover, 10f)
         return Holder(binding)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val user = users[position]
         holder.bind(user)
-        holder.itemView.setOnClickListener { onAuthorClick(user) }
+        holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos in users.indices) onAuthorClick(users[pos])
+        }
     }
 
     override fun getItemCount(): Int = users.size

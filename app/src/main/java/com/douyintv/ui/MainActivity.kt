@@ -3,7 +3,11 @@ package com.douyintv.ui
 import android.content.Intent
 import android.animation.ValueAnimator
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.animation.DecelerateInterpolator
 import android.os.Bundle
 import android.os.Handler
@@ -11,6 +15,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -79,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
     private val feedItems = mutableListOf<AwemeItem>()
     private var currentIndex: Int = -1
+    private var currentStagePortrait: Boolean? = null
     private var currentTab: ChannelTab = ChannelTab.RECOMMEND
     private var currentSlideIndex: Int = 0
     private var currentLiveQualityIdx: Int = 0
@@ -91,6 +97,9 @@ class MainActivity : AppCompatActivity() {
     // 0 = off, 30 = 30m, 60 = 60m, -1 = after current video
     private var sleepTimerMode: Int = 0
     private var okLongPressHandled: Boolean = false
+    private var okDownInFeed: Boolean = false
+    private var commentLoadJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var audioFadeAnimator: ValueAnimator? = null
     private var pendingAudioFadeIn: Boolean = false
     private val feedReturnStack = FeedReturnStack()
@@ -100,6 +109,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingSeekDeltaSec: Int = 0
     private var imageAutoPlayPaused: Boolean = false
     private var qrLoginJob: Job? = null
+    private var loadChannelJob: Job? = null
+    private var awaitingPassiveRefresh: Boolean = false
+    private val recentShownIds = LinkedHashSet<String>()
     private var deferredSideJob: Job? = null
     private var pendingReleaseInfo: AppUpdater.ReleaseInfo? = null
     private var isUpdatingApp: Boolean = false
@@ -114,6 +126,45 @@ class MainActivity : AppCompatActivity() {
     private val deferredPreloadRunnable = Runnable {
         if (currentIndex in feedItems.indices) {
             preloadNextItem(currentIndex)
+        }
+    }
+
+    private val deferredHousekeepingRunnable = Runnable {
+        val item = currentItem() ?: return@Runnable
+        DtvApp.instance.historyStore.record(item)
+        webEngine.freezeBackgroundMedia()
+    }
+
+    private val bufferingWatchdogRunnable = Runnable {
+        val item = currentItem() ?: return@Runnable
+        if (activeLayer != UiLayer.FEED || item.type != AwemeType.VIDEO) return@Runnable
+        if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@Runnable
+        val nextUrlIdx = PlaybackPolicy.nextFallbackUrlIndex(currentVideoUrlIndex, item.video.playUrls.size)
+        if (nextUrlIdx != null) {
+            currentVideoUrlIndex = nextUrlIdx
+            playerPool.playVod(
+                url = item.video.playUrls[nextUrlIdx],
+                cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, nextUrlIdx),
+                resumePosMs = 0L
+            )
+        } else if (item.awemeId !in detailRefreshedIds) {
+            detailRefreshedIds.add(item.awemeId)
+            val stalledId = item.awemeId
+            val stalledIdx = currentIndex
+            lifecycleScope.launch {
+                val fresh = DouyinApi.fetchAwemeDetail(stalledId)
+                if (fresh != null && fresh.video.primaryPlayUrl.isNotBlank() &&
+                    stalledIdx in feedItems.indices && feedItems[stalledIdx].awemeId == stalledId
+                ) {
+                    feedItems[stalledIdx] = fresh
+                    currentVideoUrlIndex = 0
+                    playerPool.playVod(
+                        url = fresh.video.primaryPlayUrl,
+                        cacheKey = VideoPreloadCache.cacheKeyFor(fresh.awemeId, 0),
+                        resumePosMs = 0L
+                    )
+                }
+            }
         }
     }
 
@@ -170,6 +221,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         currentTab = DtvApp.instance.prefs.lastChannel
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            binding.ambientBackdrop.setRenderEffect(
+                RenderEffect.createBlurEffect(68f, 68f, Shader.TileMode.CLAMP)
+            )
+        }
         setupPlayer()
         setupNavDrawer()
         setupWebEngine()
@@ -218,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(progressTicker)
         mainHandler.removeCallbacks(hideHudRunnable)
         mainHandler.removeCallbacks(imageAutoSlideRunnable)
+        mainHandler.removeCallbacks(bufferingWatchdogRunnable)
         saveCurrentResumePosition()
         playerPool.pauseAll()
         updateKeepScreenOn(false)
@@ -226,6 +283,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         qrLoginJob?.cancel()
+        loadChannelJob?.cancel()
+        commentLoadJob?.cancel()
+        updateDownloadJob?.cancel()
         deferredSideJob?.cancel()
         audioFadeAnimator?.cancel()
         VideoPreloadCache.cancelActivePreload()
@@ -246,14 +306,28 @@ class MainActivity : AppCompatActivity() {
         playerPool.attachListener(object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 val item = currentItem() ?: return
-                if (item.type != AwemeType.VIDEO || videoSize.width <= 0 || videoSize.height <= 0) return
-                val decodedLandscape = videoSize.width > videoSize.height
+                if (videoSize.width <= 0 || videoSize.height <= 0) return
+                val decodedPortrait = videoSize.height > videoSize.width
+                applyPortraitStageLayout(decodedPortrait)
                 val prefs = DtvApp.instance.prefs
-                if (prefs.splitCompanionMode && !prefs.clearScreenMode && prefs.autoPortraitCompanion) {
-                    val wantCompanion = !decodedLandscape
+                if (prefs.ambientGlowEnabled && decodedPortrait) {
+                    val cover = if (item.type == AwemeType.LIVE) {
+                        item.liveRoom?.coverUrl.orEmpty()
+                    } else {
+                        item.displayCoverUrl
+                    }
+                    if (cover.isNotBlank()) binding.ambientBackdrop.load(cover)
+                } else if (!decodedPortrait) {
+                    binding.ambientBackdrop.setImageDrawable(null)
+                }
+                if (item.type == AwemeType.VIDEO &&
+                    prefs.splitCompanionMode &&
+                    !prefs.clearScreenMode &&
+                    prefs.autoPortraitCompanion
+                ) {
                     val currentlyVisible = binding.companionPanel.visibility == View.VISIBLE
-                    if (wantCompanion != currentlyVisible) {
-                        binding.companionPanel.visibility = if (wantCompanion) View.VISIBLE else View.GONE
+                    if (decodedPortrait != currentlyVisible) {
+                        binding.companionPanel.visibility = if (decodedPortrait) View.VISIBLE else View.GONE
                     }
                 }
             }
@@ -273,14 +347,21 @@ class MainActivity : AppCompatActivity() {
                         if (currentItem()?.type != AwemeType.IMAGE_POST) {
                             binding.progressLoading.visibility = View.VISIBLE
                         }
+                        if (currentItem()?.type == AwemeType.VIDEO) {
+                            mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+                            mainHandler.postDelayed(bufferingWatchdogRunnable, 2_800L)
+                        }
                     }
                     Player.STATE_READY -> {
+                        mainHandler.removeCallbacks(bufferingWatchdogRunnable)
                         liveReconnectAttempts = 0
                         binding.centerStatusBox.visibility = View.GONE
                         binding.progressLoading.visibility = View.GONE
                         if (binding.ivVideoCoverPlaceholder.visibility == View.VISIBLE) {
-                            mainHandler.postDelayed({ fadeOutCoverPlaceholder() }, 180L)
+                            fadeOutCoverPlaceholder()
                         }
+                        mainHandler.removeCallbacks(deferredPreloadRunnable)
+                        mainHandler.post(deferredPreloadRunnable)
                         if (pendingAudioFadeIn) {
                             pendingAudioFadeIn = false
                             startAudioSoftFadeIn()
@@ -314,32 +395,47 @@ class MainActivity : AppCompatActivity() {
 
             override fun onRenderedFirstFrame() {
                 fadeOutCoverPlaceholder()
+                mainHandler.removeCallbacks(bufferingWatchdogRunnable)
                 mainHandler.removeCallbacks(deferredPreloadRunnable)
-                mainHandler.postDelayed(deferredPreloadRunnable, 350L)
+                mainHandler.post(deferredPreloadRunnable)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val item = currentItem() ?: return
                 if (item.type == AwemeType.LIVE && item.liveRoom != null) {
-                    if (liveReconnectAttempts < MAX_LIVE_RECONNECT) {
+                    if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.playWhenReady = true
+                        return
+                    }
+                    val qualities = item.liveRoom.qualities
+                    if (qualities.size > 1 && currentLiveQualityIdx + 1 < qualities.size) {
+                        currentLiveQualityIdx++
+                        val nextQ = qualities[currentLiveQualityIdx]
+                        Toast.makeText(
+                            this@MainActivity,
+                            "当前清晰度波动，自动切换「${nextQ.label}」...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        playerPool.playLive(nextQ.url)
+                    } else if (liveReconnectAttempts < MAX_LIVE_RECONNECT) {
                         liveReconnectAttempts++
                         Toast.makeText(
                             this@MainActivity,
-                            "直播流波动，正在第 $liveReconnectAttempts 次自动重连...",
+                            "直播流波动，正在第 $liveReconnectAttempts 次重连...",
                             Toast.LENGTH_SHORT
                         ).show()
                         val url = resolveCurrentLiveUrl(item)
                         mainHandler.postDelayed({
                             if (currentItem()?.awemeId == item.awemeId && url.isNotBlank()) {
-                                player.setMediaItem(MediaItem.fromUri(url))
-                                player.prepare()
-                                player.playWhenReady = true
+                                playerPool.playLive(url)
                             }
-                        }, 1500L * liveReconnectAttempts)
+                        }, 1200L * liveReconnectAttempts)
                     } else {
                         Toast.makeText(
                             this@MainActivity,
-                            "直播流暂不可用，可按菜单键切清晰度或切网页直播间",
+                            "原生直播流暂不可用，按确认键进入网页直播间",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -351,9 +447,11 @@ class MainActivity : AppCompatActivity() {
                     if (nextUrlIdx != null) {
                         currentVideoUrlIndex = nextUrlIdx
                         val fallbackUrl = item.video.playUrls[nextUrlIdx]
-                        player.setMediaItem(MediaItem.fromUri(fallbackUrl))
-                        player.prepare()
-                        player.playWhenReady = true
+                        playerPool.playVod(
+                            url = fallbackUrl,
+                            cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, nextUrlIdx),
+                            resumePosMs = 0L
+                        )
                     } else if (item.awemeId !in detailRefreshedIds) {
                         detailRefreshedIds.add(item.awemeId)
                         val failedId = item.awemeId
@@ -365,9 +463,11 @@ class MainActivity : AppCompatActivity() {
                             ) {
                                 feedItems[failedIdx] = fresh
                                 currentVideoUrlIndex = 0
-                                player.setMediaItem(MediaItem.fromUri(fresh.video.primaryPlayUrl))
-                                player.prepare()
-                                player.playWhenReady = true
+                                playerPool.playVod(
+                                    url = fresh.video.primaryPlayUrl,
+                                    cacheKey = VideoPreloadCache.cacheKeyFor(fresh.awemeId, 0),
+                                    resumePosMs = 0L
+                                )
                             } else if (currentItem()?.awemeId == failedId) {
                                 Toast.makeText(this@MainActivity, "当前视频源暂时失效，即将自动跳过...", Toast.LENGTH_SHORT).show()
                                 mainHandler.postDelayed({
@@ -406,9 +506,11 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (ready) {
                         binding.tvEngineStatus.text = getString(R.string.engine_ready)
-                        if (feedItems.isEmpty() && !isCustomPlaylist) {
+                        if (feedItems.isEmpty() && !isCustomPlaylist && loadChannelJob?.isActive != true) {
                             loadChannel(currentTab)
                         }
+                    } else {
+                        binding.tvEngineStatus.text = "同步账号中..."
                     }
                 }
             },
@@ -421,9 +523,25 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (parsed.items.isNotEmpty()) {
                     runOnUiThread {
-                        if (feedItems.isEmpty() && currentTab == ChannelTab.RECOMMEND && !url.contains("webcast")) {
-                            feedItems.addAll(parsed.items)
+                        val acceptRecommend = currentTab == ChannelTab.RECOMMEND && !url.contains("webcast")
+                        val acceptFollowing = currentTab == ChannelTab.FOLLOWING && url.contains("/follow/feed")
+                        if ((feedItems.isEmpty() || awaitingPassiveRefresh) && (acceptRecommend || acceptFollowing)) {
+                            val fresh = parsed.items.filter { it.awemeId !in recentShownIds }
+                            val chosen = if (fresh.isNotEmpty()) fresh else parsed.items
+                            val wasRefresh = awaitingPassiveRefresh
+                            awaitingPassiveRefresh = false
+                            loadChannelJob?.cancel()
+                            feedItems.clear()
+                            feedItems.addAll(chosen)
+                            currentIndex = -1
                             playAt(0)
+                            if (wasRefresh) {
+                                Toast.makeText(
+                                    this,
+                                    "已刷新「${currentTab.title}」${chosen.size} 条新视频",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                 }
@@ -454,12 +572,19 @@ class MainActivity : AppCompatActivity() {
         navAdapter = NavDrawerAdapter { entry ->
             when (entry) {
                 is NavEntry.Channel -> {
+                    val isSameTab = !isCustomPlaylist && currentTab == entry.tab
                     feedReturnStack.clear()
                     isCustomPlaylist = false
                     currentTab = entry.tab
                     DtvApp.instance.prefs.lastChannel = entry.tab
                     closeOverlay()
-                    loadChannel(entry.tab)
+                    loadChannel(entry.tab, isRefresh = isSameTab)
+                }
+                NavEntry.Refresh -> {
+                    feedReturnStack.clear()
+                    isCustomPlaylist = false
+                    closeOverlay()
+                    loadChannel(currentTab, isRefresh = true)
                 }
                 NavEntry.Search -> {
                     closeOverlay()
@@ -513,6 +638,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupActionRail() {
+        TvFocusEffects.applyCircleClip(binding.ivAuthorAvatar)
         listOf(binding.btnAuthor, binding.btnLike, binding.btnComment, binding.btnCollect, binding.btnWebMode)
             .forEach { TvFocusEffects.attachButtonFocus(it, scale = 1.08f) }
         binding.btnAuthor.setOnClickListener {
@@ -553,7 +679,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     updateItemOverlay(feedItems[idx])
                 } else {
-                    Toast.makeText(this@MainActivity, "收藏需要扫码登录", Toast.LENGTH_SHORT).show()
+                    val msg = if (DouyinApi.isLoggedIn()) "收藏暂未生效，可能触发风控，请稍后再试" else "收藏需要先扫码登录"
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -567,7 +694,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupQuickMenu() {
         listOf(binding.menuMixSeries, binding.menuLiveQuality, binding.menuCompanionMode,
-            binding.menuCompanionFont, binding.menuAudioFade, binding.menuAspectMode, binding.menuSpeed,
+            binding.menuAutoPortraitCompanion, binding.menuCompanionFont, binding.menuAudioFade, binding.menuAspectMode, binding.menuSpeed,
             binding.menuAutoPlay, binding.menuSleepTimer, binding.menuAutoHideHud, binding.menuAmbient,
             binding.menuClearScreen, binding.menuScrub, binding.menuCheckUpdate, binding.menuWebFallback)
             .forEach { TvFocusEffects.attachButtonFocus(it, scale = 1.03f) }
@@ -632,9 +759,7 @@ class MainActivity : AppCompatActivity() {
             if (qualities.size > 1) {
                 currentLiveQualityIdx = (currentLiveQualityIdx + 1) % qualities.size
                 val chosen = qualities[currentLiveQualityIdx]
-                player.setMediaItem(MediaItem.fromUri(chosen.url))
-                player.prepare()
-                player.playWhenReady = true
+                playerPool.playLive(chosen.url)
                 refreshQuickMenuLabels()
                 Toast.makeText(this, "已切换直播清晰度：${chosen.label}", Toast.LENGTH_SHORT).show()
             }
@@ -803,21 +928,76 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadChannel(tab: ChannelTab) {
+    private fun recordRecentShown(items: List<AwemeItem>) {
+        for (item in items) {
+            if (item.awemeId.isNotBlank()) {
+                recentShownIds.add(item.awemeId)
+            }
+        }
+        while (recentShownIds.size > 80) {
+            val first = recentShownIds.firstOrNull() ?: break
+            recentShownIds.remove(first)
+        }
+    }
+
+    private fun loadChannel(tab: ChannelTab, isRefresh: Boolean = false) {
+        loadChannelJob?.cancel()
+        if (isRefresh && feedItems.isNotEmpty()) {
+            recordRecentShown(feedItems)
+        }
+        VideoPreloadCache.cancelActivePreload()
+        mainHandler.removeCallbacks(deferredPreloadRunnable)
+        playerPool.clearPrewarm()
+        player.playWhenReady = false
+        player.stop()
+        player.clearMediaItems()
+
         binding.tvChannelTitle.text = tab.title
         binding.centerStatusBox.visibility = View.VISIBLE
         binding.progressLoading.visibility = View.VISIBLE
-        binding.tvCenterStatus.text = getString(R.string.feed_loading)
+        binding.tvCenterStatus.text = if (isRefresh) "正在刷新「${tab.title}」..." else getString(R.string.feed_loading)
         feedItems.clear()
         currentIndex = -1
         currentCursor = 0L
+        awaitingPassiveRefresh = false
 
-        lifecycleScope.launch {
-            val resp = DouyinApi.fetchFeed(tab, cursor = 0L)
+        loadChannelJob = lifecycleScope.launch {
+            val resp = DouyinApi.fetchFeed(tab, cursor = 0L, isRefresh = isRefresh)
             currentCursor = resp.maxCursor
-            if (resp.items.isNotEmpty()) {
+            val fresh = if (isRefresh) resp.items.filter { it.awemeId !in recentShownIds } else resp.items
+            if (fresh.isNotEmpty()) {
+                feedItems.addAll(fresh)
+                playAt(0)
+                if (isRefresh) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "已刷新「${tab.title}」${fresh.size} 条新视频",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else if (tab == ChannelTab.RECOMMEND) {
+                // Active fetch returned empty or only previously shown items: trigger native page reload
+                // so Douyin's own signed feed request delivers a genuinely fresh batch.
+                awaitingPassiveRefresh = true
+                binding.tvCenterStatus.text = "正在同步抖音新推荐流..."
+                webEngine.reloadForSession()
+                delay(9_000L)
+                if (awaitingPassiveRefresh && feedItems.isEmpty()) {
+                    awaitingPassiveRefresh = false
+                    if (resp.items.isNotEmpty()) {
+                        feedItems.addAll(resp.items)
+                        playAt(0)
+                    } else {
+                        binding.progressLoading.visibility = View.GONE
+                        binding.tvCenterStatus.text = getString(R.string.feed_empty)
+                    }
+                }
+            } else if (resp.items.isNotEmpty()) {
                 feedItems.addAll(resp.items)
                 playAt(0)
+                if (isRefresh) {
+                    Toast.makeText(this@MainActivity, "已刷新「${tab.title}」", Toast.LENGTH_SHORT).show()
+                }
             } else {
                 binding.progressLoading.visibility = View.GONE
                 binding.tvCenterStatus.text = getString(R.string.feed_empty)
@@ -827,7 +1007,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadMoreIfNeeded() {
         if (isLoadingMore || isCustomPlaylist) return
-        if (feedItems.size - currentIndex > 3) return
+        if (feedItems.size - currentIndex > 6) return
         isLoadingMore = true
         lifecycleScope.launch {
             val resp = DouyinApi.fetchFeed(currentTab, cursor = currentCursor)
@@ -836,12 +1016,14 @@ class MainActivity : AppCompatActivity() {
             val fresh = resp.items.filter { it.awemeId !in existingIds }
             feedItems.addAll(fresh)
             isLoadingMore = false
+            if (fresh.isNotEmpty() && currentIndex in feedItems.indices) {
+                preloadNextItem(currentIndex)
+            }
         }
     }
 
     private fun playAt(index: Int, overrideResumePosMs: Long = -1L) {
         if (index !in feedItems.indices) return
-        VideoPreloadCache.cancelActivePreload()
         mainHandler.removeCallbacks(deferredPreloadRunnable)
         saveCurrentResumePosition()
         mainHandler.removeCallbacks(commitSeekRunnable)
@@ -849,6 +1031,7 @@ class MainActivity : AppCompatActivity() {
         pendingSeekTargetMs = -1L
         pendingSeekDeltaSec = 0
 
+        val previousIndexForAnim = currentIndex
         currentIndex = index
         currentSlideIndex = 0
         currentVideoUrlIndex = 0
@@ -857,7 +1040,20 @@ class MainActivity : AppCompatActivity() {
         imageAutoPlayPaused = false
         val item = feedItems[index]
 
-        DtvApp.instance.historyStore.record(item)
+        val direction = if (index > previousIndexForAnim) 1f else -1f
+        if (previousIndexForAnim >= 0 && index != previousIndexForAnim) {
+            binding.mediaStageFrame.animate().cancel()
+            binding.mediaStageFrame.translationY = direction * 28f
+            binding.mediaStageFrame.alpha = 0.86f
+            binding.mediaStageFrame.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(120L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+        mainHandler.removeCallbacks(deferredHousekeepingRunnable)
+        mainHandler.postDelayed(deferredHousekeepingRunnable, 450L)
         binding.centerStatusBox.visibility = View.GONE
         binding.ivPauseIndicator.visibility = View.GONE
         binding.tvNextUpPill.visibility = View.GONE
@@ -873,8 +1069,6 @@ class MainActivity : AppCompatActivity() {
             player.volume = 1.0f
             pendingAudioFadeIn = false
         }
-        webEngine.freezeBackgroundMedia()
-
         when (item.type) {
             AwemeType.VIDEO -> renderVideoItem(item, overrideResumePosMs)
             AwemeType.IMAGE_POST -> renderImagePostItem(item)
@@ -890,6 +1084,7 @@ class MainActivity : AppCompatActivity() {
         binding.progressRow.visibility = View.VISIBLE
         binding.tvKeyHint.text = getString(R.string.hint_remote_keys)
 
+        applyPortraitStageLayout(!item.video.isLandscape)
         applyVideoAspectMode(item)
         showCoverPlaceholder(item.displayCoverUrl)
 
@@ -907,35 +1102,11 @@ class MainActivity : AppCompatActivity() {
                 val saved = DtvApp.instance.historyStore.getResumePosition(item.awemeId)
                 PlaybackPolicy.computeResumePosition(item.video.durationMs, saved)
             }
-            val swapped = playerPool.trySwapToPrewarmed(
-                awemeId = item.awemeId,
-                speed = DtvApp.instance.prefs.playbackSpeed,
-                seekToMs = resumePos
+            playerPool.playVod(
+                url = playUrl,
+                cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, 0),
+                resumePosMs = resumePos
             )
-            if (swapped) {
-                binding.playerView.player = player
-                if (DtvApp.instance.prefs.audioSoftFadeEnabled) {
-                    player.volume = 0.08f
-                    pendingAudioFadeIn = false
-                    startAudioSoftFadeIn()
-                } else {
-                    player.volume = 1.0f
-                }
-                player.playWhenReady = true
-                if (player.playbackState == Player.STATE_READY) {
-                    binding.progressLoading.visibility = View.GONE
-                    fadeOutCoverPlaceholder()
-                    mainHandler.removeCallbacks(deferredPreloadRunnable)
-                    mainHandler.postDelayed(deferredPreloadRunnable, 350L)
-                }
-            } else {
-                player.setMediaItem(MediaItem.fromUri(playUrl))
-                player.prepare()
-                if (resumePos > 0L) {
-                    player.seekTo(resumePos)
-                }
-                player.playWhenReady = true
-            }
         }
     }
 
@@ -972,7 +1143,7 @@ class MainActivity : AppCompatActivity() {
         if (binding.ivVideoCoverPlaceholder.visibility != View.VISIBLE) return
         binding.ivVideoCoverPlaceholder.animate()
             .alpha(0f)
-            .setDuration(120L)
+            .setDuration(80L)
             .withEndAction {
                 binding.ivVideoCoverPlaceholder.visibility = View.GONE
                 binding.ivVideoCoverPlaceholder.alpha = 1f
@@ -981,6 +1152,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderImagePostItem(item: AwemeItem) {
+        applyPortraitStageLayout(true)
         binding.ivVideoCoverPlaceholder.visibility = View.GONE
         binding.playerView.visibility = View.INVISIBLE
         binding.imagePostContainer.visibility = View.VISIBLE
@@ -1043,6 +1215,8 @@ class MainActivity : AppCompatActivity() {
     @OptIn(UnstableApi::class)
     private fun renderLiveItem(item: AwemeItem) {
         val room = item.liveRoom ?: return
+        applyPortraitStageLayout(false)
+        binding.companionPanel.visibility = View.GONE
         binding.imagePostContainer.visibility = View.GONE
         binding.playerView.visibility = View.VISIBLE
         binding.playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1059,10 +1233,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val streamUrl = resolveCurrentLiveUrl(item)
-        if (streamUrl.isNotBlank()) {
-            player.setMediaItem(MediaItem.fromUri(streamUrl))
-            player.prepare()
-            player.playWhenReady = true
+        if (streamUrl.isNotBlank() && streamUrl.contains(".m3u8", ignoreCase = true)) {
+            playerPool.playLive(streamUrl)
         } else {
             Toast.makeText(this, "该直播间仅支持网页播放，正在切换网页直播间", Toast.LENGTH_SHORT).show()
             enterWebFallback(room.webRoomUrl)
@@ -1100,7 +1272,11 @@ class MainActivity : AppCompatActivity() {
         }
         binding.tvFollowLabel.text = if (item.author.isFollowed) "已关注" else "主页"
         binding.tvLikeCount.text = FormatUtils.formatCount(item.stats.diggCount)
-        binding.tvCommentCount.text = FormatUtils.formatCount(item.stats.commentCount)
+        binding.tvCommentCount.text = if (item.type == AwemeType.LIVE) {
+            "进直播"
+        } else {
+            FormatUtils.formatCount(item.stats.commentCount)
+        }
         binding.tvCollectCount.text = FormatUtils.formatCount(item.stats.collectCount)
 
         binding.ivLikeIcon.setColorFilter(
@@ -1113,8 +1289,10 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun updateCompanionPanel(item: AwemeItem) {
-        val shouldShow = DtvApp.instance.prefs.splitCompanionMode &&
-            !DtvApp.instance.prefs.clearScreenMode &&
+        val prefs = DtvApp.instance.prefs
+        val shouldShow = prefs.splitCompanionMode &&
+            prefs.autoPortraitCompanion &&
+            !prefs.clearScreenMode &&
             ((item.type == AwemeType.VIDEO && !item.video.isLandscape) || item.type == AwemeType.IMAGE_POST)
 
         if (!shouldShow) {
@@ -1125,8 +1303,6 @@ class MainActivity : AppCompatActivity() {
         binding.companionPanel.visibility = View.VISIBLE
         binding.companionScrollView.scrollTo(0, 0)
         applyCompanionTypography()
-        binding.tvCompanionAuthor.text = "@${item.author.nickname}"
-        binding.tvCompanionDesc.text = item.desc.ifBlank { "暂无文案" }
         binding.tvCompanionComments.text = "正在加载热评..."
 
         val targetId = item.awemeId
@@ -1148,17 +1324,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun preloadNextItem(index: Int) {
-        val nextIdx = PlaybackPolicy.nextPreloadIndex(index, feedItems.size) ?: return
-        val nextItem = feedItems[nextIdx]
-        val nextCover = nextItem.displayCoverUrl
-        if (nextCover.isNotBlank()) {
-            val req = ImageRequest.Builder(this).data(nextCover).build()
-            imageLoader.enqueue(req)
+        val targets = mutableListOf<VideoPreloadCache.PreloadTarget>()
+        for (offset in 1..3) {
+            val targetItem = feedItems.getOrNull(index + offset) ?: break
+            val cover = targetItem.displayCoverUrl
+            if (cover.isNotBlank()) {
+                val req = ImageRequest.Builder(this).data(cover).build()
+                imageLoader.enqueue(req)
+            }
+            if (targetItem.type == AwemeType.VIDEO && targetItem.video.primaryPlayUrl.isNotBlank()) {
+                val preloadBytes = if (offset == 1) {
+                    VideoPreloadCache.PRIMARY_PRELOAD_BYTES
+                } else {
+                    VideoPreloadCache.SECONDARY_PRELOAD_BYTES
+                }
+                targets.add(
+                    VideoPreloadCache.PreloadTarget(
+                        cacheKey = VideoPreloadCache.cacheKeyFor(targetItem.awemeId, 0),
+                        url = targetItem.video.primaryPlayUrl,
+                        bytes = preloadBytes
+                    )
+                )
+            }
         }
-        if (nextItem.type == AwemeType.VIDEO) {
-            val nextUrl = nextItem.video.primaryPlayUrl
-            VideoPreloadCache.preloadNext(this, nextUrl)
-            playerPool.prewarmNext(nextItem.awemeId, nextUrl)
+        if (targets.isNotEmpty()) {
+            VideoPreloadCache.preloadTargets(this, targets)
         }
     }
 
@@ -1178,10 +1368,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /**
+     * Mature TV portrait layout (YouTube Shorts TV + Xianshiguang TV hybrid):
+     * - Portrait videos keep the 9:16 video dead-center over a GPU-blurred ambient glow,
+     *   moving title/caption/progress cleanly into the left empty wing so burned-in subtitles
+     *   at the bottom of the video are 100% unobstructed.
+     * - Landscape videos & live streams restore full-width cinema bottom HUD.
+     */
+    private fun applyPortraitStageLayout(isPortrait: Boolean) {
+        if (currentStagePortrait == isPortrait) return
+        currentStagePortrait = isPortrait
+        val lp = binding.bottomHudContainer.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        if (isPortrait) {
+            lp.width = dp(296)
+            lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+            lp.gravity = Gravity.BOTTOM or Gravity.START
+            binding.bottomHudContainer.layoutParams = lp
+            binding.bottomHudContainer.background = null
+            binding.bottomHudContainer.setPadding(dp(32), dp(16), dp(16), dp(28))
+            binding.tvVideoDesc.maxLines = 4
+        } else {
+            lp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            lp.height = FrameLayout.LayoutParams.WRAP_CONTENT
+            lp.gravity = Gravity.BOTTOM
+            binding.bottomHudContainer.layoutParams = lp
+            binding.bottomHudContainer.setBackgroundResource(R.drawable.bg_bottom_scrim)
+            binding.bottomHudContainer.setPadding(dp(40), dp(40), dp(140), dp(24))
+            binding.tvVideoDesc.maxLines = 2
+        }
+    }
+
     private fun applyCompanionTypography() {
         val large = DtvApp.instance.prefs.companionLargeText
-        binding.tvCompanionAuthor.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 22f else 18f)
-        binding.tvCompanionDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 18f else 14f)
         binding.tvCompanionComments.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 17f else 13f)
     }
 
@@ -1214,7 +1438,8 @@ class MainActivity : AppCompatActivity() {
                     ).show()
                 }
             } else {
-                Toast.makeText(this@MainActivity, "点赞需要扫码登录", Toast.LENGTH_SHORT).show()
+                val msg = if (DouyinApi.isLoggedIn()) "点赞暂未生效，可能触发风控，请稍后再试" else "点赞需要先扫码登录"
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1382,7 +1607,8 @@ class MainActivity : AppCompatActivity() {
         commentHasMore = false
         isLoadingMoreComments = true
 
-        lifecycleScope.launch {
+        commentLoadJob?.cancel()
+        commentLoadJob = lifecycleScope.launch {
             val resp = DouyinApi.fetchComments(item.awemeId, cursor = 0L)
             isLoadingMoreComments = false
             if (commentAwemeId != item.awemeId) return@launch
@@ -1427,6 +1653,10 @@ class MainActivity : AppCompatActivity() {
             binding.menuLiveQuality.visibility == View.VISIBLE -> binding.menuLiveQuality
             else -> binding.menuSpeed
         }
+        binding.menuMixSeries.nextFocusUpId = View.NO_ID
+        binding.menuLiveQuality.nextFocusUpId = View.NO_ID
+        binding.menuSpeed.nextFocusUpId = View.NO_ID
+        firstVisible.nextFocusUpId = firstVisible.id
         firstVisible.requestFocus()
     }
 
@@ -1479,7 +1709,20 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_UP) {
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
+                val shouldToggle = okDownInFeed && !okLongPressHandled && activeLayer == UiLayer.FEED
+                okDownInFeed = false
                 okLongPressHandled = false
+                if (shouldToggle) {
+                    val active = currentItem()
+                    if (active?.type == AwemeType.LIVE) {
+                        enterWebFallback(active.liveRoom?.webRoomUrl)
+                        return true
+                    }
+                    val nextPlay = !player.playWhenReady
+                    player.playWhenReady = nextPlay
+                    binding.ivPauseIndicator.visibility = if (nextPlay) View.GONE else View.VISIBLE
+                    return true
+                }
             }
             if (pendingSeekTargetMs >= 0L && (
                     event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
@@ -1503,6 +1746,15 @@ class MainActivity : AppCompatActivity() {
             wakeHudAndScheduleHide()
         }
         val item = currentItem()
+        if (activeLayer == UiLayer.FEED &&
+            item?.type == AwemeType.VIDEO &&
+            !player.playWhenReady &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+        ) {
+            val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1L else -1L
+            previewSeek(dir * PlaybackPolicy.computeSeekStepMs(event.repeatCount))
+            return true
+        }
         val action = FeedKeyRouter.route(
             keyCode = event.keyCode,
             layer = activeLayer,
@@ -1531,10 +1783,20 @@ class MainActivity : AppCompatActivity() {
                 true
             }
             KeyAction.TogglePlayPause -> {
-                val nextPlay = !player.playWhenReady
-                player.playWhenReady = nextPlay
-                binding.ivPauseIndicator.visibility = if (nextPlay) View.GONE else View.VISIBLE
-                true
+                if (activeLayer == UiLayer.FEED &&
+                    (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
+                ) {
+                    if (event.repeatCount == 0) {
+                        okDownInFeed = true
+                        okLongPressHandled = false
+                    }
+                    true
+                } else {
+                    val nextPlay = !player.playWhenReady
+                    player.playWhenReady = nextPlay
+                    binding.ivPauseIndicator.visibility = if (nextPlay) View.GONE else View.VISIBLE
+                    true
+                }
             }
             KeyAction.QuickLike -> {
                 if (!okLongPressHandled) {
@@ -1685,6 +1947,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnQrRefresh.setOnClickListener {
+            if (DouyinApi.isLoggedIn()) {
+                CookieManager.getInstance().removeAllCookies(null)
+                DouyinApiCore.invalidateCookieCache()
+                CookieManager.getInstance().flush()
+                navAdapter.updateEntries(currentTab, false)
+                binding.btnQrRefresh.text = "刷新二维码"
+                Toast.makeText(this, "已退出当前账号，请用手机抖音重新扫码", Toast.LENGTH_SHORT).show()
+            }
             startQrLoginPolling()
         }
         binding.btnQrWebFallback.setOnClickListener {
@@ -1699,8 +1969,13 @@ class MainActivity : AppCompatActivity() {
         activeLayer = UiLayer.QR_LOGIN
         binding.qrLoginOverlay.visibility = View.VISIBLE
         syncFocusTraps()
+        binding.btnQrRefresh.text = if (DouyinApi.isLoggedIn()) "切换账号" else "刷新二维码"
         binding.btnQrRefresh.requestFocus()
-        startQrLoginPolling()
+        if (DouyinApi.isLoggedIn()) {
+            binding.tvQrLoginStatus.text = "当前已登录抖音账号，按「切换账号」可退出并重新扫码"
+        } else {
+            startQrLoginPolling()
+        }
     }
 
     private fun startQrLoginPolling() {
@@ -1717,12 +1992,17 @@ class MainActivity : AppCompatActivity() {
                     binding.tvQrLoginStatus.text = "登录成功，正在同步推荐与关注..."
                     binding.webQrLogin.stopLoading()
                     binding.webQrLogin.loadUrl("about:blank")
-                    webEngine.reloadForSession()
+                    if (feedItems.isNotEmpty()) {
+                        recordRecentShown(feedItems)
+                    }
                     navAdapter.updateEntries(currentTab, true)
-                    delay(400L)
                     closeOverlay()
-                    loadChannel(currentTab)
-                    Toast.makeText(this@MainActivity, "抖音扫码登录成功", Toast.LENGTH_SHORT).show()
+                    webEngine.reloadForSession()
+                    loadChannel(currentTab, isRefresh = true)
+                    if (currentTab == ChannelTab.RECOMMEND) {
+                        awaitingPassiveRefresh = true
+                    }
+                    Toast.makeText(this@MainActivity, "抖音扫码登录成功，正在同步新推荐", Toast.LENGTH_SHORT).show()
                     break
                 }
             }
@@ -1850,11 +2130,12 @@ class MainActivity : AppCompatActivity() {
         isUpdatingApp = true
         binding.updateProgressContainer.visibility = View.VISIBLE
         binding.pbUpdateDownload.progress = 0
-        binding.tvUpdateProgressLabel.text = "正在并发测速选择最快下载节点..."
+        binding.tvUpdateProgressLabel.text = "正在多节点极速直连下载..."
         binding.btnUpdateNow.text = "下载中..."
         binding.tvValCheckUpdate.text = "下载 0%"
 
-        lifecycleScope.launch {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = lifecycleScope.launch {
             val apk = AppUpdater.downloadApk(this@MainActivity, release.apkDownloadUrl) { p ->
                 runOnUiThread {
                     binding.pbUpdateDownload.progress = p.percent

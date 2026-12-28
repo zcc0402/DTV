@@ -1,52 +1,53 @@
 package com.douyintv.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 
 /**
- * Dual-ExoPlayer pool for zero-lag vertical zapping on Android TV (MT9653):
- * While [activePlayer] plays item N, [standbyPlayer] pre-decodes and buffers item N+1
- * silently in the background. When the user zaps to N+1, [trySwapToPrewarmed] swaps the
- * two players in O(1) without rebuilding the hardware MediaCodec pipeline.
+ * Single hot ExoPlayer architecture tuned from first principles for Douyin-like instant zapping
+ * on Xiaomi TV (MT9653):
+ * - Ultra-fast 150ms time-prioritized start buffer backed by SimpleCache with deterministic keys.
+ * - Constant-bitrate seeking enabled for zero-delay MP4 header seek/resume.
+ * - Routes LIVE HLS (.m3u8) streams through an uncached OkHttp DataSource so playlists stay fresh.
  */
 @OptIn(UnstableApi::class)
 class PlayerPool(context: Context) {
 
     private val appContext = context.applicationContext
     private val dataSourceFactory = VideoPreloadCache.createCacheDataSourceFactory(appContext)
+    private val liveDataSourceFactory = MediaHeaderFactory.createLiveDataSourceFactory()
 
-    var activePlayer: ExoPlayer = buildPlayer()
-        private set
+    val activePlayer: ExoPlayer = buildPlayer()
 
-    private var standbyPlayer: ExoPlayer = buildPlayer().apply {
-        volume = 0f
-        playWhenReady = false
-    }
-
-    private var prewarmedAwemeId: String? = null
-    private var prewarmedUrl: String? = null
     private var activeListener: Player.Listener? = null
 
     private fun buildPlayer(): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                6_000,
-                20_000,
-                400,
-                850
+                2_000,   // minBufferMs
+                12_000,  // maxBufferMs
+                150,     // bufferForPlaybackMs (Douyin-style instant first frame)
+                400      // bufferForPlaybackAfterRebufferMs
             )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         return ExoPlayer.Builder(appContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -65,78 +66,54 @@ class PlayerPool(context: Context) {
     }
 
     /**
-     * Silently prepares the next short video on [standbyPlayer] so its MediaCodec decoder
-     * and initial GOP are already hot before the user presses Down.
+     * Plays a VOD video with a deterministic SimpleCache key matching [VideoPreloadCache].
      */
-    fun prewarmNext(awemeId: String, url: String) {
-        if (awemeId.isBlank() || !PlaybackPolicy.shouldPreloadVideoUrl(url)) return
-        if (prewarmedAwemeId == awemeId && prewarmedUrl == url) return
-        prewarmedAwemeId = awemeId
-        prewarmedUrl = url
-        runCatching {
-            standbyPlayer.stop()
-            standbyPlayer.clearMediaItems()
-            standbyPlayer.volume = 0f
-            standbyPlayer.playWhenReady = false
-            standbyPlayer.setMediaItem(MediaItem.fromUri(url))
-            standbyPlayer.prepare()
-        }
+    fun playVod(url: String, cacheKey: String, resumePosMs: Long = 0L) {
+        VideoPreloadCache.releaseForPlayback(cacheKey)
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(url))
+            .setCustomCacheKey(cacheKey)
+            .build()
+        activePlayer.setMediaItem(mediaItem, resumePosMs.coerceAtLeast(0L))
+        activePlayer.prepare()
+        activePlayer.playWhenReady = true
     }
 
     /**
-     * If [standbyPlayer] already prepared [awemeId], swaps [activePlayer] and [standbyPlayer]
-     * and returns true so MainActivity only needs to rebind PlayerView and start playback.
+     * Plays a live stream bypassing SimpleCache completely so live HLS playlists (.m3u8)
+     * refresh cleanly on every segment interval and never loop a cached chunk.
      */
-    fun trySwapToPrewarmed(awemeId: String, speed: Float, seekToMs: Long = 0L): Boolean {
-        if (awemeId.isBlank() || prewarmedAwemeId != awemeId) return false
-        val state = standbyPlayer.playbackState
-        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) return false
-
-        val listener = activeListener
-        val oldActive = activePlayer
-        val nextActive = standbyPlayer
-
-        if (listener != null) {
-            oldActive.removeListener(listener)
+    fun playLive(url: String) {
+        val uri = Uri.parse(url)
+        val isHls = url.contains(".m3u8", ignoreCase = true)
+        val itemBuilder = MediaItem.Builder().setUri(uri)
+        if (isHls) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
-        oldActive.playWhenReady = false
-        oldActive.volume = 0f
-        oldActive.stop()
-        oldActive.clearMediaItems()
-
-        activePlayer = nextActive
-        standbyPlayer = oldActive
-        prewarmedAwemeId = null
-        prewarmedUrl = null
-
-        if (listener != null) {
-            activePlayer.addListener(listener)
+        val mediaItem = itemBuilder.build()
+        val mediaSource: MediaSource = if (isHls) {
+            HlsMediaSource.Factory(liveDataSourceFactory)
+                .setAllowChunklessPreparation(false)
+                .createMediaSource(mediaItem)
+        } else {
+            DefaultMediaSourceFactory(liveDataSourceFactory).createMediaSource(mediaItem)
         }
-        activePlayer.playbackParameters = PlaybackParameters(speed)
-        if (seekToMs > 0L) {
-            activePlayer.seekTo(seekToMs)
-        }
-        return true
+        activePlayer.setMediaSource(mediaSource)
+        activePlayer.prepare()
+        activePlayer.playWhenReady = true
     }
 
     fun clearPrewarm() {
-        prewarmedAwemeId = null
-        prewarmedUrl = null
-        runCatching {
-            standbyPlayer.stop()
-            standbyPlayer.clearMediaItems()
-        }
+        // Single hot decoder has no standby codec to tear down.
     }
 
     fun pauseAll() {
         activePlayer.playWhenReady = false
-        standbyPlayer.playWhenReady = false
     }
 
     fun release() {
         activeListener?.let { activePlayer.removeListener(it) }
         activeListener = null
-        runCatching { standbyPlayer.release() }
         runCatching { activePlayer.release() }
     }
 }

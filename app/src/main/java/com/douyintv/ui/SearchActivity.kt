@@ -21,6 +21,7 @@ import com.douyintv.data.LanSearchServer
 import com.douyintv.data.SessionFeedBridge
 import com.douyintv.databinding.ActivitySearchBinding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +30,11 @@ class SearchActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySearchBinding
     private var lanServer: LanSearchServer? = null
     private var showingUsers: Boolean = false
+    private var searchJob: Job? = null
+    private var lastKeyword: String = ""
+    private var searchOffset: Int = 0
+    private var searchHasMore: Boolean = false
+    private var isLoadingMore: Boolean = false
 
     private val hotWordAdapter = HotWordAdapter { word ->
         binding.etSearchQuery.setText(word)
@@ -37,14 +43,17 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private val videoAdapter: MediaCardAdapter by lazy {
-        MediaCardAdapter { index, _ ->
-            val items = videoAdapter.currentItems()
-            if (items.isNotEmpty()) {
-                val query = binding.etSearchQuery.text?.toString().orEmpty()
-                SessionFeedBridge.setPending("搜索：$query", items, index)
-                finish()
-            }
-        }
+        MediaCardAdapter(
+            onItemClick = { index, _ ->
+                val items = videoAdapter.currentItems()
+                if (items.isNotEmpty()) {
+                    val query = binding.etSearchQuery.text?.toString().orEmpty()
+                    SessionFeedBridge.setPending("搜索：$query", items, index)
+                    finish()
+                }
+            },
+            onNearBottom = { loadMoreSearchResults() }
+        )
     }
 
     private val userAdapter = AuthorCardAdapter { author ->
@@ -77,6 +86,11 @@ class SearchActivity : AppCompatActivity() {
 
         binding.btnDoSearch.setOnClickListener { runSearch() }
         binding.btnClearSearch.setOnClickListener {
+            searchJob?.cancel()
+            lastKeyword = ""
+            searchOffset = 0
+            searchHasMore = false
+            isLoadingMore = false
             binding.etSearchQuery.setText("")
             videoAdapter.submitList(emptyList())
             userAdapter.submitList(emptyList())
@@ -93,6 +107,7 @@ class SearchActivity : AppCompatActivity() {
         }
 
         binding.tabVideos.setOnClickListener {
+            if (!showingUsers) return@setOnClickListener
             showingUsers = false
             updateTabSelection()
             binding.rvSearchResults.adapter = videoAdapter
@@ -100,6 +115,7 @@ class SearchActivity : AppCompatActivity() {
         }
 
         binding.tabUsers.setOnClickListener {
+            if (showingUsers) return@setOnClickListener
             showingUsers = true
             updateTabSelection()
             binding.rvSearchResults.adapter = userAdapter
@@ -174,16 +190,25 @@ class SearchActivity : AppCompatActivity() {
             openPushedLink(extractedUrl)
             return
         }
+        searchJob?.cancel()
+        lastKeyword = keyword
+        searchOffset = 0
+        searchHasMore = false
+        isLoadingMore = false
         binding.tvSearchStatus.text = "正在搜索「$keyword」..."
 
-        lifecycleScope.launch {
-            val result = if (showingUsers) {
-                DouyinApi.searchUsers(keyword)
+        val targetUsers = showingUsers
+        searchJob = lifecycleScope.launch {
+            val result = if (targetUsers) {
+                DouyinApi.searchUsers(keyword, offset = 0)
             } else {
-                DouyinApi.searchVideos(keyword)
+                DouyinApi.searchVideos(keyword, offset = 0)
             }
+            if (targetUsers != showingUsers || lastKeyword != keyword) return@launch
 
-            if (showingUsers) {
+            searchOffset = result.cursor
+            searchHasMore = result.hasMore
+            if (targetUsers) {
                 userAdapter.submitList(result.users)
                 binding.tvSearchStatus.text = if (result.users.isEmpty()) {
                     "未找到相关博主，可先扫码登录提升搜索成功率"
@@ -195,13 +220,31 @@ class SearchActivity : AppCompatActivity() {
                 binding.tvSearchStatus.text = if (result.videos.isEmpty()) {
                     "未找到相关作品，可先扫码登录提升搜索成功率"
                 } else {
-                    "找到 ${result.videos.size} 条作品，按确认键直接播放"
+                    "找到 ${result.videos.size} 条作品，按确认键直接播放（向下滚动加载更多）"
                 }
             }
         }
     }
 
+    private fun loadMoreSearchResults() {
+        if (showingUsers || isLoadingMore || !searchHasMore || lastKeyword.isBlank()) return
+        isLoadingMore = true
+        val keyword = lastKeyword
+        lifecycleScope.launch {
+            val result = DouyinApi.searchVideos(keyword, offset = searchOffset)
+            isLoadingMore = false
+            if (showingUsers || lastKeyword != keyword) return@launch
+            searchOffset = result.cursor
+            searchHasMore = result.hasMore && result.videos.isNotEmpty()
+            val added = videoAdapter.appendItems(result.videos)
+            if (added > 0) {
+                binding.tvSearchStatus.text = "已加载 ${videoAdapter.itemCount} 条作品，按确认键直接播放"
+            }
+        }
+    }
+
     override fun onDestroy() {
+        searchJob?.cancel()
         lanServer?.stop()
         lanServer = null
         super.onDestroy()

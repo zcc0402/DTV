@@ -12,9 +12,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Core transport bridge for Douyin Web API calls.
- * Routes signed API requests through the active DouyinWebEngine, provides direct OkHttp
- * transport for cross-origin live.douyin.com endpoints (bypassing browser CORS), and supplies
- * authenticated headers for Media3 ExoPlayer and Coil.
+ * Caches CookieManager IPC lookups in memory for 15s so rapid ExoPlayer video/segment
+ * requests never stall on Chromium's main cookie lock.
  */
 object DouyinApiCore {
 
@@ -24,9 +23,22 @@ object DouyinApiCore {
 
     private const val BASE_URL = "https://www.douyin.com"
     private const val LIVE_BASE_URL = "https://live.douyin.com"
+    private const val COOKIE_CACHE_TTL_MS = 15_000L
 
     @Volatile
     private var engine: DouyinWebEngine? = null
+
+    @Volatile
+    private var cachedMainCookie: String = ""
+
+    @Volatile
+    private var cachedMainCookieAtMs: Long = 0L
+
+    @Volatile
+    private var cachedLiveCookie: String = ""
+
+    @Volatile
+    private var cachedLiveCookieAtMs: Long = 0L
 
     private val directClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -47,23 +59,44 @@ object DouyinApiCore {
         }
     }
 
+    fun invalidateCookieCache() {
+        cachedMainCookieAtMs = 0L
+        cachedLiveCookieAtMs = 0L
+    }
+
     fun isEngineReady(): Boolean = engine?.isEngineReady == true
 
     fun isLoggedIn(): Boolean = engine?.checkLoginCookie() == true
 
     fun currentCookie(domainUrl: String = BASE_URL): String {
-        return runCatching {
+        val now = System.currentTimeMillis()
+        val isLive = domainUrl.contains("live.douyin.com")
+        if (isLive && now - cachedLiveCookieAtMs < COOKIE_CACHE_TTL_MS && cachedLiveCookieAtMs > 0L) {
+            return cachedLiveCookie
+        }
+        if (!isLive && now - cachedMainCookieAtMs < COOKIE_CACHE_TTL_MS && cachedMainCookieAtMs > 0L) {
+            return cachedMainCookie
+        }
+        val fresh = runCatching {
             val cm = CookieManager.getInstance()
             val primary = cm.getCookie(domainUrl).orEmpty()
             if (primary.isNotBlank()) primary else cm.getCookie(BASE_URL).orEmpty()
         }.getOrNull().orEmpty()
+        if (isLive) {
+            cachedLiveCookie = fresh
+            cachedLiveCookieAtMs = now
+        } else {
+            cachedMainCookie = fresh
+            cachedMainCookieAtMs = now
+        }
+        return fresh
     }
 
     fun mediaHeaders(): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = DESKTOP_USER_AGENT
         headers["Referer"] = "$BASE_URL/"
-        val cookie = currentCookie()
+        val cookie = currentCookie(BASE_URL)
         if (cookie.isNotBlank()) {
             headers["Cookie"] = cookie
         }

@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicLong
  * Runs a WebView on https://www.douyin.com underneath the native UI.
  * - Freezes background HTML5 video/animations during native playback so ExoPlayer gets full
  *   MT9653 GPU & hardware decoder bandwidth.
- * - Dispatches genuine MotionEvent clicks for the TV Virtual Mouse Cursor in Web Fallback Mode.
+ * - Hooks both XHR and fetch for passive feed capture + uses relative same-origin URLs so
+ *   ByteDance's bdms/acrawler signer attaches fresh a_bogus/msToken after login.
  */
 class DouyinWebEngine(
     private val webView: WebView,
@@ -78,9 +79,12 @@ class DouyinWebEngine(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 injectBridgeScript()
-                if (!isEngineReady && url != null && url.contains("douyin.com")) {
+                if (url != null && url.contains("douyin.com")) {
+                    val wasReady = isEngineReady
                     isEngineReady = true
-                    onReadyChanged(true)
+                    if (!wasReady) {
+                        onReadyChanged(true)
+                    }
                 }
                 checkLoginCookie()
             }
@@ -105,8 +109,21 @@ class DouyinWebEngine(
         }
     }
 
+    /**
+     * Reloads the underlying Douyin page with the newly authenticated cookies.
+     * Resets [isEngineReady] immediately so callers wait for the fresh page & JS bridge
+     * instead of firing XHR into an unloading document.
+     */
     fun reloadForSession() {
+        DouyinApiCore.invalidateCookieCache()
+        isEngineReady = false
+        onReadyChanged(false)
+        val staleKeys = pending.keys.toList()
+        for (key in staleKeys) {
+            pending.remove(key)?.complete("")
+        }
         mainHandler.post {
+            webView.stopLoading()
             webView.loadUrl("https://www.douyin.com/")
         }
     }
@@ -145,7 +162,7 @@ class DouyinWebEngine(
         url: String,
         method: String = "GET",
         body: String? = null,
-        timeoutMs: Long = 12_000L
+        timeoutMs: Long = 10_000L
     ): String? {
         val id = "req_${reqSeq.getAndIncrement()}"
         val deferred = CompletableDeferred<String>()
@@ -159,13 +176,24 @@ class DouyinWebEngine(
         }.toString()
 
         mainHandler.post {
-            val js = "window.__dtvFetch && window.__dtvFetch(${JSONObject.quote(payload)});"
+            val js = """
+                (function() {
+                    if (!window.__dtvFetch) {
+                        $BRIDGE_BOOTSTRAP_JS
+                    }
+                    if (window.__dtvFetch) {
+                        window.__dtvFetch(${JSONObject.quote(payload)});
+                    } else if (window.DtvBridge) {
+                        window.DtvBridge.onFetchError(${JSONObject.quote(id)}, 'bridge_missing');
+                    }
+                })();
+            """.trimIndent()
             webView.evaluateJavascript(js, null)
         }
 
         val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
         pending.remove(id)
-        return result
+        return result?.takeIf { it.isNotBlank() }
     }
 
     suspend fun extractDomQrDataUrl(timeoutMs: Long = 6_000L): String? {
@@ -326,6 +354,13 @@ class DouyinWebEngine(
                 if (window.__dtvInstalled) return;
                 window.__dtvInstalled = true;
 
+                function isPassiveFeedUrl(u) {
+                    return u.indexOf('/aweme/v1/web/tab/feed') >= 0 ||
+                        u.indexOf('/aweme/v1/web/channel/feed') >= 0 ||
+                        u.indexOf('/aweme/v1/web/follow/feed') >= 0 ||
+                        u.indexOf('/webcast/web/feed') >= 0;
+                }
+
                 var origOpen = XMLHttpRequest.prototype.open;
                 var origSend = XMLHttpRequest.prototype.send;
                 XMLHttpRequest.prototype.open = function(method, url) {
@@ -336,49 +371,74 @@ class DouyinWebEngine(
                     this.addEventListener('load', function() {
                         try {
                             var u = this.__dtvUrl || '';
-                            if (u.indexOf('/aweme/v1/web/tab/feed') >= 0 ||
-                                u.indexOf('/aweme/v1/web/channel/feed') >= 0 ||
-                                u.indexOf('/webcast/web/feed') >= 0) {
-                                if (this.responseText && window.DtvBridge) {
-                                    window.DtvBridge.onPassivePayload(u, this.responseText);
-                                }
+                            if (isPassiveFeedUrl(u) && this.responseText && window.DtvBridge) {
+                                window.DtvBridge.onPassivePayload(u, this.responseText);
                             }
                         } catch(e) {}
                     });
                     return origSend.apply(this, arguments);
                 };
 
+                if (window.fetch) {
+                    var origFetch = window.fetch;
+                    window.fetch = function(input, init) {
+                        var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                        var p = origFetch.apply(this, arguments);
+                        if (isPassiveFeedUrl(u)) {
+                            p.then(function(resp) {
+                                try {
+                                    resp.clone().text().then(function(txt) {
+                                        if (txt && txt.length > 64 && window.DtvBridge) {
+                                            window.DtvBridge.onPassivePayload(u, txt);
+                                        }
+                                    }).catch(function() {});
+                                } catch(e) {}
+                            }).catch(function() {});
+                        }
+                        return p;
+                    };
+                }
+
                 window.__dtvFetch = function(payloadStr) {
                     try {
                         var cfg = JSON.parse(payloadStr);
                         var method = cfg.method || 'GET';
-                        // Prefer XMLHttpRequest so ByteDance bdms/acrawler XHR hooks sign a_bogus/msToken natively
-                        var xhr = new XMLHttpRequest();
-                        xhr.open(method, cfg.url, true);
-                        xhr.withCredentials = true;
-                        xhr.timeout = 11000;
-                        try { xhr.setRequestHeader('Accept', 'application/json, text/plain, */*'); } catch(_) {}
-                        if (cfg.body) {
-                            try { xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8'); } catch(_) {}
+                        var reqUrl = cfg.url || '';
+                        // Use relative path for same-origin douyin.com so bdms/acrawler XHR hooks sign a_bogus cleanly
+                        if (reqUrl.indexOf('https://www.douyin.com/') === 0 && location.hostname.indexOf('douyin.com') >= 0) {
+                            reqUrl = reqUrl.substring('https://www.douyin.com'.length);
                         }
-                        xhr.onload = function() {
-                            if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, xhr.responseText || '');
-                        };
-                        xhr.onerror = function() {
-                            // Fallback to fetch if XHR fails (e.g., cross-origin preflight quirk)
+
+                        function fallbackFetch() {
                             var opts = { method: method, credentials: 'include' };
                             if (cfg.body) {
                                 opts.body = cfg.body;
                                 opts.headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
                             }
-                            window.fetch(cfg.url, opts)
+                            window.fetch(reqUrl, opts)
                                 .then(function(r) { return r.text(); })
                                 .then(function(t) { if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, t || ''); })
                                 .catch(function(err) { if (window.DtvBridge) window.DtvBridge.onFetchError(cfg.id, String(err)); });
+                        }
+
+                        var xhr = new XMLHttpRequest();
+                        xhr.open(method, reqUrl, true);
+                        xhr.withCredentials = true;
+                        xhr.timeout = 8500;
+                        try { xhr.setRequestHeader('Accept', 'application/json, text/plain, */*'); } catch(_) {}
+                        if (cfg.body) {
+                            try { xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8'); } catch(_) {}
+                        }
+                        xhr.onload = function() {
+                            var txt = xhr.responseText || '';
+                            if (xhr.status >= 200 && xhr.status < 300 && txt.length >= 16) {
+                                if (window.DtvBridge) window.DtvBridge.onFetchResult(cfg.id, txt);
+                            } else {
+                                fallbackFetch();
+                            }
                         };
-                        xhr.ontimeout = function() {
-                            if (window.DtvBridge) window.DtvBridge.onFetchError(cfg.id, 'timeout');
-                        };
+                        xhr.onerror = fallbackFetch;
+                        xhr.ontimeout = fallbackFetch;
                         xhr.send(cfg.body || null);
                     } catch(e) {
                         try {

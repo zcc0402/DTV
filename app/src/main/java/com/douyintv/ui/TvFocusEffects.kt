@@ -1,15 +1,18 @@
 package com.douyintv.ui
 
+import android.graphics.Outline
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * Mature Android TV focus helpers (Apple tvOS / Leanback style):
+ * Mature Android TV focus & visual helpers (Apple tvOS / Leanback style):
  * 1. Smooth micro-scale + elevation lift on focus without clipping.
  * 2. Hard Focus Traps (descendantFocusability) to prevent focus leaking to background layers.
- * 3. Post-layout RecyclerView focus restoration so focus never drops silently.
+ * 3. Hardware ViewOutlineProvider circle & rounded-rect clipping for avatars and media posters.
+ * 4. Post-layout RecyclerView focus restoration so focus never drops silently.
  */
 object TvFocusEffects {
 
@@ -37,6 +40,32 @@ object TvFocusEffects {
                 .setDuration(100L)
                 .setInterpolator(interpolator)
                 .start()
+        }
+    }
+
+    fun applyCircleClip(view: View) {
+        view.clipToOutline = true
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                val size = minOf(v.width, v.height)
+                if (size > 0) {
+                    val left = (v.width - size) / 2
+                    val top = (v.height - size) / 2
+                    outline.setOval(left, top, left + size, top + size)
+                }
+            }
+        }
+    }
+
+    fun applyRoundedClip(view: View, radiusDp: Float = 10f) {
+        val radiusPx = radiusDp * view.resources.displayMetrics.density
+        view.clipToOutline = true
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                if (v.width > 0 && v.height > 0) {
+                    outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
+                }
+            }
         }
     }
 

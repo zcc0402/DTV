@@ -8,6 +8,7 @@ import com.douyintv.model.ChannelTab
 
 sealed class NavEntry(val label: String) {
     data class Channel(val tab: ChannelTab) : NavEntry(tab.title)
+    data object Refresh : NavEntry("刷新当前频道")
     data object Search : NavEntry("搜索（支持手机扫码）")
     data object Profile : NavEntry("我的 · 历史与收藏")
     data class Login(val loggedIn: Boolean) : NavEntry(if (loggedIn) "账号（已登录）" else "扫码登录")
@@ -25,6 +26,7 @@ class NavDrawerAdapter(
         activeTab = currentTab
         entries.clear()
         ChannelTab.entries.forEach { entries.add(NavEntry.Channel(it)) }
+        entries.add(NavEntry.Refresh)
         entries.add(NavEntry.Search)
         entries.add(NavEntry.Profile)
         entries.add(NavEntry.Login(loggedIn))

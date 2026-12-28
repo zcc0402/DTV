@@ -15,4 +15,15 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.isNewerVersion("1.5.0", "2.0.0"))
         assertFalse(AppUpdater.isNewerVersion("2.0.0-debug", "2.0.0"))
     }
+
+    @Test
+    fun isValidApkMagic_acceptsZipHeaderAndRejectsHtmlOrShort() {
+        val validApk = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00)
+        val htmlPage = "<!DOCTYPE html><html>".toByteArray()
+        val shortBuf = byteArrayOf(0x50, 0x4B, 0x03)
+
+        assertTrue(AppUpdater.isValidApkMagic(validApk, validApk.size))
+        assertFalse(AppUpdater.isValidApkMagic(htmlPage, htmlPage.size))
+        assertFalse(AppUpdater.isValidApkMagic(shortBuf, shortBuf.size))
+    }
 }

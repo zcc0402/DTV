@@ -4,10 +4,14 @@ import android.app.Application
 import android.webkit.CookieManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.douyintv.api.DouyinApiCore
 import com.douyintv.data.DtvPrefs
 import com.douyintv.data.WatchHistoryStore
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class DtvApp : Application(), ImageLoaderFactory {
@@ -27,8 +31,9 @@ class DtvApp : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val okHttp = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val cookie = runCatching {
                     CookieManager.getInstance().getCookie("https://www.douyin.com")
@@ -45,7 +50,18 @@ class DtvApp : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(okHttp)
-            .crossfade(true)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.18)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "dtv_image_cache"))
+                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(150)
             .build()
     }
 

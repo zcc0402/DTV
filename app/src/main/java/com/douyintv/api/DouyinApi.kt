@@ -15,8 +15,12 @@ object DouyinApi {
 
     fun isLoggedIn(): Boolean = DouyinApiCore.isLoggedIn()
 
-    suspend fun fetchFeed(tab: ChannelTab, cursor: Long = 0L, count: Int = 12): FeedResponse =
-        DouyinFeedApi.fetchFeed(tab, cursor, count)
+    suspend fun fetchFeed(
+        tab: ChannelTab,
+        cursor: Long = 0L,
+        count: Int = 12,
+        isRefresh: Boolean = false
+    ): FeedResponse = DouyinFeedApi.fetchFeed(tab, cursor, count, isRefresh)
 
     suspend fun fetchAwemeDetail(awemeId: String): com.douyintv.model.AwemeItem? =
         DouyinFeedApi.fetchAwemeDetail(awemeId)

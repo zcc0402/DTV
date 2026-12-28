@@ -109,4 +109,20 @@ class FeedKeyRouterTest {
             FeedKeyRouter.route(KeyEvent.KEYCODE_DPAD_LEFT, UiLayer.COMPANION_PANEL, AwemeType.VIDEO)
         )
     }
+
+    @Test
+    fun quickMenu_closesSymmetricallyOnLeftAndMenu() {
+        assertEquals(
+            KeyAction.CloseOverlay,
+            FeedKeyRouter.route(KeyEvent.KEYCODE_DPAD_LEFT, UiLayer.QUICK_MENU, AwemeType.VIDEO)
+        )
+        assertEquals(
+            KeyAction.CloseOverlay,
+            FeedKeyRouter.route(KeyEvent.KEYCODE_MENU, UiLayer.QUICK_MENU, AwemeType.VIDEO)
+        )
+        assertEquals(
+            KeyAction.DelegateToSystem,
+            FeedKeyRouter.route(KeyEvent.KEYCODE_DPAD_DOWN, UiLayer.QUICK_MENU, AwemeType.VIDEO)
+        )
+    }
 }

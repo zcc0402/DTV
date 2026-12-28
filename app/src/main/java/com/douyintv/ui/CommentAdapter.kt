@@ -93,7 +93,7 @@ class CommentAdapter(
             }
             position in emptyHintPositions -> {
                 holder.binding.tvCommentReplies.visibility = View.VISIBLE
-                holder.binding.tvCommentReplies.text = "暂未拉取到二级回复（扫码登录后可完整查看）"
+                holder.binding.tvCommentReplies.text = "暂未拉取到二级回复"
             }
             comment.replyTotal > 0 -> {
                 holder.binding.tvCommentReplies.visibility = View.VISIBLE

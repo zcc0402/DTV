@@ -105,6 +105,10 @@ object DouyinJsonParser {
             ownerObj?.optString("web_rid").orEmpty()
         }.ifBlank {
             roomObj.optString("web_rid")
+        }.ifBlank {
+            roomObj.optJSONObject("room_info")?.optString("web_rid").orEmpty()
+        }.ifBlank {
+            ownerObj?.optString("display_id").orEmpty()
         }
 
         val streamUrl = roomObj.optJSONObject("stream_url")
@@ -246,22 +250,37 @@ object DouyinJsonParser {
 
     private fun collectLiveQualities(streamUrl: JSONObject?): List<LiveStreamQuality> {
         if (streamUrl == null) return emptyList()
+        // Media3 ExoPlayer plays HLS (.m3u8) natively; avoid mixing unplayable FLV URLs into qualities.
         val orderedKeys = listOf(
             "ORIGION" to "原画",
+            "ORIGIN" to "原画",
             "FULL_HD1" to "蓝光",
             "HD1" to "超清",
             "SD1" to "高清",
             "SD2" to "标清"
         )
         val result = mutableListOf<LiveStreamQuality>()
+        val seenUrls = linkedSetOf<String>()
         val hlsMap = streamUrl.optJSONObject("hls_pull_url_map")
-        val flvMap = streamUrl.optJSONObject("flv_pull_url")
         for ((key, label) in orderedKeys) {
             val url = hlsMap?.optString(key).orEmpty()
-                .ifBlank { flvMap?.optString(key).orEmpty() }
-            if (url.startsWith("http")) {
+            if (url.startsWith("http") && seenUrls.add(url)) {
                 result.add(LiveStreamQuality(label = label, url = url))
             }
+        }
+        if (hlsMap != null) {
+            val keys = hlsMap.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val url = hlsMap.optString(k)
+                if (url.startsWith("http") && seenUrls.add(url)) {
+                    result.add(LiveStreamQuality(label = k, url = url))
+                }
+            }
+        }
+        val singleHls = streamUrl.optString("hls_pull_url")
+        if (singleHls.startsWith("http") && seenUrls.add(singleHls)) {
+            result.add(LiveStreamQuality(label = "默认", url = singleHls))
         }
         return result
     }
@@ -367,14 +386,17 @@ object DouyinJsonParser {
                 val rate = br.optLong("bit_rate", 0L)
                 val list = sortDirectCdnFirst(allHttpUrls(br.optJSONObject("play_addr")?.optJSONArray("url_list")))
                 if (list.isEmpty()) continue
-                // Sweet spot for fast-start crisp 1080p TV playback: 800Kbps..4.5Mbps first
-                val tierScore = when {
-                    rate in 800_000L..4_500_000L -> 3
-                    rate in 300_000L until 800_000L -> 2
+                // First-principles fast-start ranking for TV Wi-Fi & MT9653:
+                // Prefer H.264 (codecFlag == 0) in 700K..2.5Mbps crisp tier for instant first frame,
+                // then HEVC/higher bitrates as fallback.
+                val h264Bonus = if (codecFlag == 0) 2 else 0
+                val rateScore = when {
+                    rate in 700_000L..4_500_000L -> 3
+                    rate in 350_000L until 700_000L -> 2
                     rate > 4_500_000L -> 1
                     else -> 0
                 }
-                candidates.add(StreamCand(tierScore, rate, list))
+                candidates.add(StreamCand(rateScore + h264Bonus, rate, list))
             }
             candidates.sortWith(compareByDescending<StreamCand> { it.score }.thenByDescending { it.rate })
             candidates.firstOrNull()?.let { bestBitRate = it.rate }

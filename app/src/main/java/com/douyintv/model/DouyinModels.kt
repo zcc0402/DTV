@@ -94,7 +94,7 @@ data class LiveRoomInfo(
 ) {
     val bestPlayUrl: String
         get() = qualities.firstOrNull()?.url?.ifBlank { null }
-            ?: hlsPullUrl.ifBlank { flvPullUrl }
+            ?: hlsPullUrl
 
     val webRoomUrl: String
         get() = if (webRid.isNotBlank()) "https://live.douyin.com/$webRid" else "https://live.douyin.com/"
