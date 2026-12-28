@@ -59,6 +59,7 @@ import com.douyintv.model.FormatUtils
 import com.douyintv.player.EndAction
 import com.douyintv.player.FeedKeyRouter
 import com.douyintv.player.KeyAction
+import com.douyintv.player.MediaHeaderFactory
 import com.douyintv.player.PlaybackPolicy
 import com.douyintv.player.PlayerPool
 import com.douyintv.player.UiLayer
@@ -104,6 +105,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingAudioFadeIn: Boolean = false
     private val feedReturnStack = FeedReturnStack()
     private var currentVideoUrlIndex: Int = 0
+    private var currentActiveVideoUrl: String = ""
     private val detailRefreshedIds = hashSetOf<String>()
     private var pendingSeekTargetMs: Long = -1L
     private var pendingSeekDeltaSec: Int = 0
@@ -139,11 +141,17 @@ class MainActivity : AppCompatActivity() {
         val item = currentItem() ?: return@Runnable
         if (activeLayer != UiLayer.FEED || item.type != AwemeType.VIDEO) return@Runnable
         if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@Runnable
-        val nextUrlIdx = PlaybackPolicy.nextFallbackUrlIndex(currentVideoUrlIndex, item.video.playUrls.size)
+        if (currentActiveVideoUrl.isNotBlank()) {
+            MediaHeaderFactory.reportHostSlowOrFailed(currentActiveVideoUrl)
+        }
+        val ranked = MediaHeaderFactory.rankUrlsByHostSpeed(item.video.playUrls)
+        val nextUrlIdx = PlaybackPolicy.nextFallbackUrlIndex(currentVideoUrlIndex, ranked.size)
         if (nextUrlIdx != null) {
             currentVideoUrlIndex = nextUrlIdx
+            val nextUrl = ranked[nextUrlIdx]
+            currentActiveVideoUrl = nextUrl
             playerPool.playVod(
-                url = item.video.playUrls[nextUrlIdx],
+                url = nextUrl,
                 cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, nextUrlIdx),
                 resumePosMs = 0L
             )
@@ -349,7 +357,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         if (currentItem()?.type == AwemeType.VIDEO) {
                             mainHandler.removeCallbacks(bufferingWatchdogRunnable)
-                            mainHandler.postDelayed(bufferingWatchdogRunnable, 2_800L)
+                            mainHandler.postDelayed(bufferingWatchdogRunnable, 1_800L)
                         }
                     }
                     Player.STATE_READY -> {
@@ -396,8 +404,11 @@ class MainActivity : AppCompatActivity() {
             override fun onRenderedFirstFrame() {
                 fadeOutCoverPlaceholder()
                 mainHandler.removeCallbacks(bufferingWatchdogRunnable)
+                if (currentActiveVideoUrl.isNotBlank()) {
+                    MediaHeaderFactory.reportHostFast(currentActiveVideoUrl)
+                }
                 mainHandler.removeCallbacks(deferredPreloadRunnable)
-                mainHandler.post(deferredPreloadRunnable)
+                mainHandler.postDelayed(deferredPreloadRunnable, 150L)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -440,13 +451,18 @@ class MainActivity : AppCompatActivity() {
                         ).show()
                     }
                 } else if (item.type == AwemeType.VIDEO) {
+                    if (currentActiveVideoUrl.isNotBlank()) {
+                        MediaHeaderFactory.reportHostSlowOrFailed(currentActiveVideoUrl)
+                    }
+                    val ranked = MediaHeaderFactory.rankUrlsByHostSpeed(item.video.playUrls)
                     val nextUrlIdx = PlaybackPolicy.nextFallbackUrlIndex(
                         currentVideoUrlIndex,
-                        item.video.playUrls.size
+                        ranked.size
                     )
                     if (nextUrlIdx != null) {
                         currentVideoUrlIndex = nextUrlIdx
-                        val fallbackUrl = item.video.playUrls[nextUrlIdx]
+                        val fallbackUrl = ranked[nextUrlIdx]
+                        currentActiveVideoUrl = fallbackUrl
                         playerPool.playVod(
                             url = fallbackUrl,
                             cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, nextUrlIdx),
@@ -1024,6 +1040,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun playAt(index: Int, overrideResumePosMs: Long = -1L) {
         if (index !in feedItems.indices) return
+        VideoPreloadCache.pauseAll()
         mainHandler.removeCallbacks(deferredPreloadRunnable)
         saveCurrentResumePosition()
         mainHandler.removeCallbacks(commitSeekRunnable)
@@ -1094,7 +1111,9 @@ class MainActivity : AppCompatActivity() {
             binding.ambientBackdrop.setImageDrawable(null)
         }
 
-        val playUrl = item.video.primaryPlayUrl
+        val rankedUrls = MediaHeaderFactory.rankUrlsByHostSpeed(item.video.playUrls)
+        val playUrl = rankedUrls.firstOrNull().orEmpty()
+        currentActiveVideoUrl = playUrl
         if (playUrl.isNotBlank()) {
             val resumePos = if (overrideResumePosMs > 0L) {
                 overrideResumePosMs
@@ -1102,11 +1121,35 @@ class MainActivity : AppCompatActivity() {
                 val saved = DtvApp.instance.historyStore.getResumePosition(item.awemeId)
                 PlaybackPolicy.computeResumePosition(item.video.durationMs, saved)
             }
-            playerPool.playVod(
-                url = playUrl,
-                cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, 0),
-                resumePosMs = resumePos
+            val swapped = playerPool.trySwapToPrewarmed(
+                awemeId = item.awemeId,
+                speed = DtvApp.instance.prefs.playbackSpeed,
+                seekToMs = resumePos
             )
+            if (swapped) {
+                binding.playerView.player = player
+                if (DtvApp.instance.prefs.audioSoftFadeEnabled) {
+                    player.volume = 0.08f
+                    pendingAudioFadeIn = false
+                    startAudioSoftFadeIn()
+                } else {
+                    player.volume = 1.0f
+                }
+                player.playWhenReady = true
+                if (player.playbackState == Player.STATE_READY) {
+                    binding.progressLoading.visibility = View.GONE
+                    fadeOutCoverPlaceholder()
+                    MediaHeaderFactory.reportHostFast(playUrl)
+                    mainHandler.removeCallbacks(deferredPreloadRunnable)
+                    mainHandler.postDelayed(deferredPreloadRunnable, 150L)
+                }
+            } else {
+                playerPool.playVod(
+                    url = playUrl,
+                    cacheKey = VideoPreloadCache.cacheKeyFor(item.awemeId, 0),
+                    resumePosMs = resumePos
+                )
+            }
         }
     }
 
@@ -1332,19 +1375,23 @@ class MainActivity : AppCompatActivity() {
                 val req = ImageRequest.Builder(this).data(cover).build()
                 imageLoader.enqueue(req)
             }
-            if (targetItem.type == AwemeType.VIDEO && targetItem.video.primaryPlayUrl.isNotBlank()) {
-                val preloadBytes = if (offset == 1) {
-                    VideoPreloadCache.PRIMARY_PRELOAD_BYTES
+            if (targetItem.type == AwemeType.VIDEO) {
+                val bestUrl = MediaHeaderFactory.rankUrlsByHostSpeed(targetItem.video.playUrls)
+                    .firstOrNull().orEmpty()
+                if (bestUrl.isBlank()) continue
+                val cacheKey = VideoPreloadCache.cacheKeyFor(targetItem.awemeId, 0)
+                if (offset == 1) {
+                    // N+1 is pre-parsed & pre-decoded directly by standbyPlayer into SimpleCache (<50ms swap!)
+                    playerPool.prewarmNext(targetItem.awemeId, bestUrl, cacheKey)
                 } else {
-                    VideoPreloadCache.SECONDARY_PRELOAD_BYTES
+                    // N+2 and N+3 preload head bytes into SimpleCache with zero lock contention on N+1
+                    val preloadBytes = if (offset == 2) {
+                        VideoPreloadCache.PRIMARY_PRELOAD_BYTES
+                    } else {
+                        VideoPreloadCache.SECONDARY_PRELOAD_BYTES
+                    }
+                    targets.add(VideoPreloadCache.PreloadTarget(cacheKey, bestUrl, preloadBytes))
                 }
-                targets.add(
-                    VideoPreloadCache.PreloadTarget(
-                        cacheKey = VideoPreloadCache.cacheKeyFor(targetItem.awemeId, 0),
-                        url = targetItem.video.primaryPlayUrl,
-                        bytes = preloadBytes
-                    )
-                )
             }
         }
         if (targets.isNotEmpty()) {

@@ -9,7 +9,9 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import java.io.ByteArrayInputStream
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
@@ -76,6 +78,26 @@ class DouyinWebEngine(
                 return !(url.startsWith("https://") || url.startsWith("http://"))
             }
 
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (!isWebFallbackMode) {
+                    val rawUrl = request?.url?.toString().orEmpty().lowercase()
+                    if (isBackgroundVideoTraffic(rawUrl)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            204,
+                            "No Content",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 injectBridgeScript()
@@ -132,6 +154,22 @@ class DouyinWebEngine(
      * Strips and pauses all background HTML5 <video>/<audio> decoders so WebView never competes
      * with native Media3 ExoPlayer on Xiaomi TV's hardware decoder pipeline.
      */
+    private fun isBackgroundVideoTraffic(lowerUrl: String): Boolean {
+        if (lowerUrl.isEmpty()) return false
+        if (lowerUrl.contains("douyinvod.com") ||
+            lowerUrl.contains("zjcdn.com") ||
+            lowerUrl.contains("/aweme/v1/play/")
+        ) {
+            return true
+        }
+        val pathOnly = lowerUrl.substringBefore('?')
+        return pathOnly.endsWith(".mp4") ||
+            pathOnly.endsWith(".m4s") ||
+            pathOnly.endsWith(".m3u8") ||
+            pathOnly.endsWith(".flv") ||
+            pathOnly.endsWith(".ts")
+    }
+
     fun freezeBackgroundMedia() {
         mainHandler.post {
             if (!isWebFallbackMode) {
