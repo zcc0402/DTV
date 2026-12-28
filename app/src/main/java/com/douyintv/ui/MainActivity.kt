@@ -2062,7 +2062,16 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnUpdateNow.setOnClickListener {
             val rel = pendingReleaseInfo ?: return@setOnClickListener
-            startApkDownloadAndInstall(rel)
+            val readyApk = AppUpdater.getReadyApk(this, rel.versionName)
+            if (readyApk != null) {
+                launchApkInstaller(readyApk)
+                return@setOnClickListener
+            }
+            if (isUpdatingApp) {
+                Toast.makeText(this, "正在 4 线程极速下载中，可按「后台下载」继续看视频", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            startApkDownloadAndInstall(rel, autoInstallOnFinish = true, openModalWhenReady = false)
         }
         binding.btnUpdateLater.setOnClickListener {
             closeOverlay()
@@ -2077,6 +2086,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun launchApkInstaller(apk: java.io.File) {
+        if (AppUpdater.needsInstallPermission(this)) {
+            binding.updateProgressContainer.visibility = View.VISIBLE
+            binding.pbUpdateDownload.progress = 100
+            binding.tvUpdateProgressLabel.text = "已下载完成，请允许安装未知应用后再次点击"
+            binding.btnUpdateNow.text = "继续安装"
+            binding.tvValCheckUpdate.text = "待授权"
+            AppUpdater.openInstallPermissionSettings(this)
+        } else {
+            binding.updateProgressContainer.visibility = View.VISIBLE
+            binding.pbUpdateDownload.progress = 100
+            binding.tvUpdateProgressLabel.text = "安装包已就绪，正在拉起系统安装器..."
+            binding.btnUpdateNow.text = "立即安装"
+            binding.tvValCheckUpdate.text = "安装中"
+            val launched = AppUpdater.installApk(this, apk)
+            if (!launched) {
+                Toast.makeText(this, "调起系统安装器失败，请检查未知来源安装权限", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openUpdateModal(release: AppUpdater.ReleaseInfo) {
         if (isFinishing || isDestroyed) return
         if (activeLayer != UiLayer.FEED && activeLayer != UiLayer.QUICK_MENU && activeLayer != UiLayer.UPDATE_DIALOG) {
@@ -2087,13 +2117,38 @@ class MainActivity : AppCompatActivity() {
         }
         mainHandler.removeCallbacks(hideHudRunnable)
         activeLayer = UiLayer.UPDATE_DIALOG
-        binding.tvUpdateTitle.text = "发现新版本 ${release.tagName}"
+        val readyApk = AppUpdater.getReadyApk(this, release.versionName)
+        binding.tvUpdateTitle.text = if (readyApk != null) {
+            "新版本 ${release.tagName} 已就绪"
+        } else {
+            "发现新版本 ${release.tagName}"
+        }
         binding.tvUpdateVersions.text = "当前版本 v${BuildConfig.VERSION_NAME}  ->  最新版本 ${release.tagName}"
-        binding.tvUpdateNotes.text = release.releaseNotes.ifBlank { "包含性能优化与问题修复，建议立即升级。" }
-        if (!isUpdatingApp) {
-            binding.updateProgressContainer.visibility = View.GONE
-            binding.pbUpdateDownload.progress = 0
-            binding.btnUpdateNow.text = "立即更新"
+        val cleanNotes = release.releaseNotes
+            .replace(Regex("(?m)^#{1,6}\\s*"), "")
+            .replace("**", "")
+            .replace(Regex("(?m)^-\\s+"), "• ")
+            .trim()
+        binding.tvUpdateNotes.text = cleanNotes.ifBlank { "包含性能优化与问题修复，建议立即升级。" }
+        when {
+            readyApk != null -> {
+                binding.updateProgressContainer.visibility = View.VISIBLE
+                binding.pbUpdateDownload.progress = 100
+                binding.tvUpdateProgressLabel.text = "100% · ${AppUpdater.formatMb(readyApk.length())} · 已后台预下载完成，点击秒装"
+                binding.btnUpdateNow.text = "立即安装"
+                binding.btnUpdateLater.text = "稍后再说"
+            }
+            isUpdatingApp -> {
+                binding.updateProgressContainer.visibility = View.VISIBLE
+                binding.btnUpdateNow.text = "下载中..."
+                binding.btnUpdateLater.text = "后台下载"
+            }
+            else -> {
+                binding.updateProgressContainer.visibility = View.GONE
+                binding.pbUpdateDownload.progress = 0
+                binding.btnUpdateNow.text = "立即更新"
+                binding.btnUpdateLater.text = "稍后再说"
+            }
         }
         binding.updateOverlay.visibility = View.VISIBLE
         syncFocusTraps()
@@ -2101,7 +2156,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkForAppUpdate(silent: Boolean) {
-        if (isUpdatingApp) return
+        if (isUpdatingApp) {
+            if (!silent) {
+                pendingReleaseInfo?.let { openUpdateModal(it) }
+            }
+            return
+        }
         lastUpdateCheckMs = System.currentTimeMillis()
         if (!silent) {
             binding.tvValCheckUpdate.text = "检查中..."
@@ -2110,12 +2170,27 @@ class MainActivity : AppCompatActivity() {
             val latest = AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
             if (latest != null) {
                 pendingReleaseInfo = latest
-                binding.tvValCheckUpdate.text = "更新 ${latest.tagName}"
                 val skipped = DtvApp.instance.prefs.skippedUpdateVersion
                 if (silent && skipped == latest.versionName) {
+                    binding.tvValCheckUpdate.text = "更新 ${latest.tagName}"
                     return@launch
                 }
-                openUpdateModal(latest)
+                val readyApk = AppUpdater.getReadyApk(this@MainActivity, latest.versionName)
+                if (readyApk != null) {
+                    binding.tvValCheckUpdate.text = "安装 ${latest.tagName}"
+                    openUpdateModal(latest)
+                } else if (silent) {
+                    // Silent background pre-download: never block watching with a 0% spinner!
+                    binding.tvValCheckUpdate.text = "预载 ${latest.tagName}"
+                    startApkDownloadAndInstall(
+                        release = latest,
+                        autoInstallOnFinish = false,
+                        openModalWhenReady = true
+                    )
+                } else {
+                    binding.tvValCheckUpdate.text = "更新 ${latest.tagName}"
+                    openUpdateModal(latest)
+                }
             } else {
                 if (!silent) {
                     binding.tvValCheckUpdate.text = "已最新"
@@ -2125,18 +2200,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startApkDownloadAndInstall(release: AppUpdater.ReleaseInfo) {
+    private fun startApkDownloadAndInstall(
+        release: AppUpdater.ReleaseInfo,
+        autoInstallOnFinish: Boolean,
+        openModalWhenReady: Boolean
+    ) {
         if (isUpdatingApp) return
         isUpdatingApp = true
-        binding.updateProgressContainer.visibility = View.VISIBLE
-        binding.pbUpdateDownload.progress = 0
-        binding.tvUpdateProgressLabel.text = "正在多节点极速直连下载..."
-        binding.btnUpdateNow.text = "下载中..."
+        if (activeLayer == UiLayer.UPDATE_DIALOG) {
+            binding.updateProgressContainer.visibility = View.VISIBLE
+            binding.pbUpdateDownload.progress = 0
+            binding.tvUpdateProgressLabel.text = "正在 4 线程测速并并发下载..."
+            binding.btnUpdateNow.text = "下载中..."
+            binding.btnUpdateLater.text = "后台下载"
+        }
         binding.tvValCheckUpdate.text = "下载 0%"
 
         updateDownloadJob?.cancel()
         updateDownloadJob = lifecycleScope.launch {
-            val apk = AppUpdater.downloadApk(this@MainActivity, release.apkDownloadUrl) { p ->
+            val apk = AppUpdater.downloadApk(this@MainActivity, release) { p ->
                 runOnUiThread {
                     binding.pbUpdateDownload.progress = p.percent
                     val sizePart = if (p.totalBytes > 0L) {
@@ -2145,30 +2227,31 @@ class MainActivity : AppCompatActivity() {
                         ""
                     }
                     binding.tvUpdateProgressLabel.text =
-                        "正在下载 ${release.tagName}（${p.percent}% · $sizePart${AppUpdater.formatSpeed(p.speedBytesPerSec)} · ${p.mirrorLabel}）"
+                        "${p.percent}% · $sizePart${AppUpdater.formatSpeed(p.speedBytesPerSec)} · ${p.mirrorLabel}"
                     binding.tvValCheckUpdate.text = "下载 ${p.percent}%"
                 }
             }
             isUpdatingApp = false
             if (apk != null) {
                 binding.pbUpdateDownload.progress = 100
-                if (AppUpdater.needsInstallPermission(this@MainActivity)) {
-                    binding.tvUpdateProgressLabel.text = "下载完成，请先允许“安装未知应用”后再次点击立即更新"
-                    binding.btnUpdateNow.text = "继续安装"
-                    binding.tvValCheckUpdate.text = "待授权"
-                    AppUpdater.openInstallPermissionSettings(this@MainActivity)
+                binding.tvValCheckUpdate.text = "安装 ${release.tagName}"
+                if (autoInstallOnFinish || activeLayer == UiLayer.UPDATE_DIALOG) {
+                    launchApkInstaller(apk)
+                } else if (openModalWhenReady && activeLayer == UiLayer.FEED) {
+                    openUpdateModal(release)
                 } else {
-                    binding.tvUpdateProgressLabel.text = "下载完成，正在拉起系统安装器..."
-                    binding.btnUpdateNow.text = "重新安装"
-                    binding.tvValCheckUpdate.text = "安装中"
-                    val launched = AppUpdater.installApk(this@MainActivity, apk)
-                    if (!launched) {
-                        Toast.makeText(this@MainActivity, "调起系统安装器失败，请检查未知来源安装权限", Toast.LENGTH_LONG).show()
-                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        "新版本 ${release.tagName} 已后台下载就绪，菜单键可立即安装",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             } else {
-                binding.tvUpdateProgressLabel.text = "下载失败，请检查网络后点击重试"
-                binding.btnUpdateNow.text = "重试下载"
+                if (activeLayer == UiLayer.UPDATE_DIALOG) {
+                    binding.tvUpdateProgressLabel.text = "下载失败，请检查网络后点击重试"
+                    binding.btnUpdateNow.text = "重试下载"
+                    binding.btnUpdateLater.text = "稍后再说"
+                }
                 binding.tvValCheckUpdate.text = "重试 ${release.tagName}"
             }
         }
