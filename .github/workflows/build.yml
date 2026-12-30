@@ -19,9 +19,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Apply v2.3.3 source patch
-        if: hashFiles('v2.3.3_patch.txt') != ''
-        run: base64 -d v2.3.3_patch.txt | tar -xzf -
+      - name: Apply v2.3.4 source patch
+        if: hashFiles('v2.3.4_patch.txt') != ''
+        run: base64 -d v2.3.4_patch.txt | tar -xzf -
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
