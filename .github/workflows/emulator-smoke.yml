@@ -67,4 +67,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DTV-emulator-smoke-artifacts
-          path: smoke-artifacts/name: Android TV Emulator Smoke Test
+          path: smoke-artifacts/
