@@ -11,8 +11,8 @@ android {
         applicationId = "com.douyintv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.3.2"
+        versionCode = 17
+        versionName = "2.3.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
