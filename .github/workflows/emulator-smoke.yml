@@ -1,0 +1,70 @@
+name: Android TV Emulator Smoke Test
+
+on:
+  workflow_run:
+    workflows: ["Build & Verify DTV Android TV APK"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  smoke-test:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack latest source patch
+        if: hashFiles('v2.3.4_patch.txt') != ''
+        run: base64 -d v2.3.4_patch.txt | tar -xzf -
+
+      - name: Download APK from triggering build
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: DTV-release-apk
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: smoke-apk
+
+      - name: Download latest Release APK on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p smoke-apk
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "app-release.apk" --dir smoke-apk
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android TV Emulator Smoke Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          ram-size: 4096M
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/emulator_smoke.sh smoke-apk/app-release.apk
+
+      - name: Upload Smoke Screenshots and Logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DTV-emulator-smoke-artifacts
+          path: smoke-artifacts/name: Android TV Emulator Smoke Test
